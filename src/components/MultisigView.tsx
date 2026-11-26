@@ -9,6 +9,14 @@ import type { LearnedIncident } from "@/lib/multisig/learnedPatterns";
 import { patternApprovalMessage } from "@/lib/multisig/learnedPatterns";
 import { connectOwner, friendlyError, signApproval } from "@/lib/client/ownerWallet";
 import { Shell } from "./Shell";
+import type { Hack, Similar } from "@/lib/hacks/feed";
+
+type FeedSummary = { source: string; page: string; count: number; live: boolean; fetchedAt: string; latest: Hack[] };
+const usd = (n: number | null) => (n == null ? "" : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${Math.round(n / 1e3)}K`);
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : "from snapshot";
+};
 
 type Verdict = CheckResult & { decidedAt: string; onchain: { kind: string; txHash: string | null; explorer: string | null; error?: string } | null };
 type Execution = { ok: boolean; txHash: string | null; explorer: string | null; reason: string | null; at: string };
@@ -23,6 +31,7 @@ type Proposal = {
   incident?: string;
   signers: string[];
   verdict: Verdict | null;
+  similar?: Similar[];
   execution: Execution | null;
   stale: boolean;
   overrideAt: number | null;
@@ -39,6 +48,7 @@ type Status =
       scenarios: { id: string; title: string; shown: string; incident?: string }[];
       incidents: Incident[];
       exampleHack: { name: string; date: string; summary: string; to: string; data: string; operation: string };
+      feed?: FeedSummary;
       learned: LearnedIncident[];
       chainNow: number;
       proposals: Proposal[];
@@ -189,6 +199,12 @@ function Hero({ s }: { s: Ready }) {
         <span className="rounded-lg border border-line bg-ink/50 px-3 py-1.5 text-muted">
           Attacks refused: <b className="text-text">{refused}</b>
         </span>
+        {s.feed && s.feed.count > 0 && (
+          <a href={s.feed.page} target="_blank" rel="noreferrer" className="rounded-lg border border-line bg-ink/50 px-3 py-1.5 text-muted hover:text-text">
+            Live hack feed: <b className="text-text">{s.feed.count.toLocaleString()}</b> incidents · latest <b className="text-text">{s.feed.latest[0]?.name}</b> ({s.feed.latest[0]?.date}) ·{" "}
+            {s.feed.live ? `updated ${ago(s.feed.fetchedAt)}` : "offline snapshot"}
+          </a>
+        )}
       </div>
     </section>
   );
@@ -330,6 +346,18 @@ function DecisionCard({ p, s, run }: { p: Proposal; s: Ready; run: Run }) {
         </div>
 
         {incidents.length > 0 && <p className="mt-2 text-xs text-bnb">Same pattern as: {incidents.join(", ")}</p>}
+        {!!p.similar?.length && (
+          <div className="mt-2 rounded-lg border border-line/70 bg-ink/40 px-3 py-2 text-xs">
+            <div className="text-muted">Similar real incidents (live feed)</div>
+            <ul className="mt-1 space-y-0.5">
+              {p.similar.map((h) => (
+                <li key={h.id} title={h.description}>
+                  <b>{h.name}</b> <span className="text-muted">· {h.date} · {usd(h.amountUsd)} · {h.technique}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {v && (
           <details className="mt-2 text-xs text-muted">
             <summary className="cursor-pointer select-none hover:text-text">Raw transaction</summary>
@@ -398,7 +426,30 @@ function Collapsible({ title, sub, children }: { title: string; sub: string; chi
 function HackDatabase({ s }: { s: Ready }) {
   const learned = s.learned.filter((i) => i.status === "approved");
   return (
-    <Collapsible title="Hack database" sub={`${s.incidents.length + learned.length} incidents`}>
+    <Collapsible title="Hack database" sub={`${s.incidents.length + learned.length} rules-mapped incidents${s.feed?.count ? ` + ${s.feed.count.toLocaleString()} in the live feed` : ""}`}>
+      {s.feed && s.feed.count > 0 && (
+        <div className="mb-4">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <span>Latest from the live feed ({s.feed.source})</span>
+            <a href={s.feed.page} target="_blank" rel="noreferrer" className="hover:text-bnb">
+              source ↗
+            </a>
+          </div>
+          <ul className="mt-2 divide-y divide-line/60 rounded-lg bg-ink/50 text-xs">
+            {s.feed.latest.map((h) => (
+              <li key={h.id} className="flex justify-between gap-3 px-3 py-1.5" title={h.description}>
+                <span>
+                  <b>{h.name}</b> <span className="text-muted">· {h.technique}</span>
+                </span>
+                <span className="shrink-0 text-muted">
+                  {h.date} · {h.chains.slice(0, 2).join(", ")} · {usd(h.amountUsd)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="mb-2 text-xs text-muted">Incidents mapped to Sentry&apos;s blocking rules</div>
       <ul className="space-y-2 text-xs">
         {s.incidents.map((i) => (
           <li key={i.id} className="rounded-lg bg-ink/50 px-3 py-2">

@@ -48,7 +48,7 @@ export function Shell({ children, right }: { children: React.ReactNode; right?: 
             <Link href="/" className="flex items-center gap-2.5">
               <Mark />
               <span>
-                <span className="block text-lg font-semibold leading-tight tracking-tight">Sentinel Sentry</span>
+                <span className="block text-lg font-semibold leading-tight tracking-tight">Sentry</span>
                 <span className="block text-xs text-muted">The AI co-signer for your multisig</span>
               </span>
             </Link>

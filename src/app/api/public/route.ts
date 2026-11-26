@@ -11,6 +11,7 @@ import { isPublicDemo, publicStatus, rateLimited, verifiedPatterns } from "@/lib
 import { fromJson, safeTxHash, simpleTx, toJson, type SafeTxJson } from "@/lib/multisig/safe";
 import { executeSafeTx, loadMultisig, ownerAccounts, SAFE_ABI, SAFE_GUARD_ABI, signSafeTx } from "@/lib/multisig/server";
 import { walletFor } from "@/lib/chain/config";
+import { getFeed, similarHacks } from "@/lib/hacks/feed";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -79,6 +80,7 @@ export async function POST(req: Request) {
           signatures: await signSafeTx(signers, chainId, ms.safe, built.tx),
           createdAt: new Date().toISOString(),
           verdict: { ...result, proposalId: "", decidedAt: new Date().toISOString(), onchain: { kind: approve ? "approveTx" : "flagTx", txHash, explorer: explorerTx(txHash) } },
+          similar: similarHacks((await getFeed()).hacks, result.findings.map((f) => f.rule), { chain: "BSC" }),
           execution: null,
           stale: false,
           overrideAt: null,

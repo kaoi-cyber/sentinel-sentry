@@ -26,7 +26,7 @@ async function main() {
     console.log(`Saved TELEGRAM_CHAT_ID for ${chat.first_name ?? chat.title ?? "your chat"} in .env.local.`);
   }
 
-  const r = await sendTelegram("✅ <b>Sentinel Sentry connected</b>\nAlerts from your laptop will arrive here, on a different device.");
+  const r = await sendTelegram("✅ <b>Sentry connected</b>\nAlerts from your laptop will arrive here, on a different device.");
   if (!r.ok) throw new Error(`Test message failed: ${r.error}`);
   console.log("Test alert sent — check your phone. Restart `npm run agent` to pick up the change.");
 }

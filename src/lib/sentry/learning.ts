@@ -67,7 +67,7 @@ export function describeRule(r: Pick<LearnedRule, "rule" | "value">): string {
 /** The exact text the owner signs in their wallet. Binds the rule to this guard. */
 export function approvalMessage(r: Pick<LearnedRule, "id" | "rule" | "key" | "value">, guard: string): string {
   return [
-    "Sentinel Sentry: approve allow rule",
+    "Sentry: approve allow rule",
     `Rule id: ${r.id}`,
     `Check: ${r.rule}`,
     `Allow when ${r.key} = ${r.value}`,

@@ -21,14 +21,19 @@
     "check:mutants": "tsx scripts/check-mutants.ts",
     "telegram:setup": "tsx scripts/telegram-setup.ts",
     "check:multisig": "tsx scripts/check-multisig.ts",
-    "deploy:multisig": "tsx scripts/deploy-multisig.ts"
+    "deploy:multisig": "tsx scripts/deploy-multisig.ts",
+    "hacks:sync": "tsx scripts/hacks-sync.ts",
+    "mcp": "tsx scripts/mcp-server.ts",
+    "check:mcp": "tsx scripts/check-mcp.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "lucide-react": "^1.57.0",
     "next": "15.5.28",
     "react": "19.1.0",
     "react-dom": "19.1.0",
-    "viem": "^2.57.7"
+    "viem": "^2.57.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",

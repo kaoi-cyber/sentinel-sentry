@@ -1,4 +1,4 @@
-// Sentinel Sentry — the agent that runs on the work laptop.  npm run agent
+// Sentry — the agent that runs on the work laptop.  npm run agent
 //
 // It watches a few precise security signals (never keystrokes, screens, files' contents or
 // browsing), decides with fixed rules (src/lib/sentry/rules.ts) and acts on-chain:
@@ -482,7 +482,7 @@ async function coSign() {
 // ------------------------------------------------------------------ main loop
 
 async function main() {
-  log(`Sentinel Sentry agent · chain ${chainName()} · guard ${GUARD}`);
+  log(`Sentry agent · chain ${chainName()} · guard ${GUARD}`);
   log("Watching: tripwire wallet, startup items, clipboard addresses, unsigned programs online, browser extensions.");
   log("Not watching: keystrokes, screen, file contents, browsing. Only addresses are read from the clipboard.");
   log(state.phone.enabled ? "Phone alerts: ON (Telegram)." : "Phone alerts: off — see `npm run telegram:setup`.");

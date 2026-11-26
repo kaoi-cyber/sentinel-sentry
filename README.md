@@ -1,4 +1,4 @@
-# Sentinel Sentry
+# Sentry
 
 **The AI co-signer for your multisig. Three hacked laptops can't move the money.**
 
@@ -59,6 +59,33 @@ In every case more humans approving didn't help, because each human trusted thei
 - **Why rules decide and not an AI model:** an AI that can be fooled by a crafted transaction shouldn't hold a veto over a treasury. Sentry's decisions are deterministic and explainable. Its intelligence is in decoding, cross-checking device health, and learning new attack patterns under human control.
 
 The three Safe signers in the demo are throwaway testnet keys standing in for three team members' laptops.
+
+## Always up to date: live hack feed + retrieval
+
+- **Live hack feed.** Sentry pulls the public [DeFiLlama hacks dataset](https://defillama.com/hacks) (1,300+ incidents, free, no key) every 6 hours, with a committed snapshot (`data/hack-feed-snapshot.json`, refresh with `npm run hacks:sync`) as an offline fallback.
+- **Retrieval on every decision.** Each Sentry finding maps to real attack techniques (`src/lib/hacks/feed.ts`). For example:
+  - a delegatecall maps to "Delegatecall Hijack" and "Signer Phishing";
+  - an unhealthy laptop maps to "Malware" and "Hot Wallet Key Compromised".
+
+  Every decision card then shows the most similar real incidents, such as Bybit, or the Binance CEX breach for the compromised-laptop case.
+- **Retrieval informs, rules decide.** The feed adds context and evidence but can never approve a transaction, so a wrong or poisoned feed entry is harmless. New *blocking* patterns still go through draft → automatic test → owner signature.
+
+## Sentry as an MCP server (for AI agents)
+
+AI agents increasingly hold wallets and propose transactions, and they can be tricked just like a human by a fake screen. `npm run mcp` starts Sentry as an [MCP](https://modelcontextprotocol.io) server, so any agent or assistant can ask Sentry before signing:
+
+| Tool | What it does |
+| --- | --- |
+| `check_safe_transaction` | Verdict, reasons, matching incidents and similar real hacks for a proposed Safe transaction (also detects a swapped payload via `shown_*`) |
+| `search_hacks` | Search the live hack feed by protocol, technique or chain |
+| `latest_hacks` | Newest incidents, optionally for one chain (e.g. BSC) |
+| `sentry_status` | The protected Safe, its guard, signer-laptop health, feed freshness |
+
+All tools are **read-only**. They advise; on-chain, only the Sentry agent holding the guard key approves. Add Sentry to Claude Code:
+
+```bash
+claude mcp add sentry -- npx tsx /path/to/sentinel-sentry/scripts/mcp-server.ts
+```
 
 ## Signer laptops: device health (`/laptop`)
 
@@ -175,7 +202,8 @@ npx ganache@7.9.2 --port 8547 --chain.chainId 1337 --wallet.deterministic
 npm run check:contract         # 22 example-based contract checks
 npm run check:properties       # property-based: hundreds of random actions, 9 rules that must always hold
 npm run check:mutants          # plants 4 deliberate bugs; the property tests must catch every one
-npm run check:multisig         # 28 checks: every hack replay blocked + cited, normal payment co-signed, learning loop
+npm run check:multisig         # every hack replay blocked + cited, normal payment co-signed, learning loop, hack-feed retrieval
+npm run check:mcp              # starts the MCP server like an AI client and calls every tool
 ```
 
 **Property-based tests** fire random sequences of payments, reports, freezes, approvals and time jumps, from random callers. After every step they check that:

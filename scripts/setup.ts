@@ -26,7 +26,7 @@ const existing = existsSync(ENV_FILE) ? readFileSync(ENV_FILE, "utf8") : "";
 const has = (k: string) => new RegExp(`^${k}=.+`, "m").test(existing);
 const lines: string[] = [];
 
-if (!existing) lines.push("# Sentinel Sentry — local settings. Git-ignored. TESTNET keys only.");
+if (!existing) lines.push("# Sentry — local settings. Git-ignored. TESTNET keys only.");
 if (!has("SENTRY_CHAIN")) lines.push(`SENTRY_CHAIN=${chain}`);
 if (owner && !has("OWNER_ADDRESS")) lines.push(`OWNER_ADDRESS=${owner}`);
 if (!has("REPORTER_KEY")) lines.push(`REPORTER_KEY=${generatePrivateKey()}`);

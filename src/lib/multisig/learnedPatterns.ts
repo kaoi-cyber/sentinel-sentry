@@ -48,5 +48,5 @@ export const approvable = (i: Pick<LearnedIncident, "test">) => i.test.caughtInc
 
 /** Exactly what the owner signs to activate a learned pattern. */
 export function patternApprovalMessage(i: Pick<LearnedIncident, "id" | "name" | "pattern">, guard: Address | string): string {
-  return ["Sentinel Sentry: approve hack pattern", `Incident: ${i.id} (${i.name})`, `Pattern: ${i.pattern.kind} ${i.pattern.value}`, `Guard: ${guard.toLowerCase()}`].join("\n");
+  return ["Sentry: approve hack pattern", `Incident: ${i.id} (${i.name})`, `Pattern: ${i.pattern.kind} ${i.pattern.value}`, `Guard: ${guard.toLowerCase()}`].join("\n");
 }

@@ -8,6 +8,7 @@ import { EXAMPLE_NEW_HACK, INCIDENTS, SCENARIOS } from "./incidents";
 import type { HackPattern } from "./check";
 import { patternApprovalMessage, type LearnedIncident } from "./learnedPatterns";
 import { loadMultisig, SAFE_ABI } from "./server";
+import { feedSummary, getFeed } from "../hacks/feed";
 
 export const isPublicDemo = () => process.env.PUBLIC_DEMO === "1";
 
@@ -40,6 +41,7 @@ export async function publicStatus() {
     scenarios: SCENARIOS.map((s) => ({ id: s.id, title: s.title, shown: s.shown, incident: s.incident })),
     incidents: INCIDENTS,
     exampleHack: EXAMPLE_NEW_HACK,
+    feed: feedSummary(await getFeed()),
     learned: [] as LearnedIncident[],
     chainNow: Number(block.timestamp),
     proposals: [],

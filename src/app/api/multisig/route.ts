@@ -28,6 +28,7 @@ import path from "node:path";
 import type { Finding } from "@/lib/sentry/rules";
 import { loadServerEnv, stateDir } from "@/lib/server/status";
 import { isPublicDemo, publicStatus } from "@/lib/multisig/publicDemo";
+import { feedSummary, getFeed, similarHacks } from "@/lib/hacks/feed";
 
 /** Health of the signer laptop(s), from the Sentry agent running on them. */
 function signerDevices() {
@@ -66,6 +67,7 @@ export async function GET() {
     proposals.map((p) => pub.readContract({ address: ms.guard, abi: SAFE_GUARD_ABI, functionName: "overrideRequestedAt", args: [ms.safe, p.safeTxHash] } as never) as Promise<bigint>),
   );
   const block = await pub.getBlock();
+  const feed = await getFeed();
   const { incidents: learned } = await activePatterns(dir, ms.guard, treasury.owner);
 
   return NextResponse.json(
@@ -81,11 +83,13 @@ export async function GET() {
       scenarios: SCENARIOS.map((s) => ({ id: s.id, title: s.title, shown: s.shown, incident: s.incident })),
       incidents: INCIDENTS,
       exampleHack: EXAMPLE_NEW_HACK,
+      feed: feedSummary(feed),
       learned,
       chainNow: Number(block.timestamp),
       proposals: proposals.map((p, i) => ({
         ...p,
         verdict: verdicts[p.id] ?? null,
+        similar: verdicts[p.id] ? similarHacks(feed.hacks, verdicts[p.id].findings.map((f) => f.rule), { chain: "BSC" }) : [],
         execution: executions[p.id] ?? null,
         stale: !executions[p.id]?.ok && BigInt(p.tx.nonce) < (nonce as bigint),
         overrideAt: overrides[i] > 0n ? Number(overrides[i]) + ms.overrideDelay : null,

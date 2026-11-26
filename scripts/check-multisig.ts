@@ -5,6 +5,8 @@ import { checkSafeTx, type CheckInput } from "../src/lib/multisig/check";
 import { ABI, ATTACKER, benignCorpus, EXAMPLE_NEW_HACK, INCIDENTS, SCENARIOS } from "../src/lib/multisig/incidents";
 import { approvable, draftPattern, testPattern } from "../src/lib/multisig/learnedPatterns";
 import { safeTxHash, simpleTx } from "../src/lib/multisig/safe";
+import { searchHacks, similarHacks, type Hack } from "../src/lib/hacks/feed";
+import snapshot from "../data/hack-feed-snapshot.json";
 
 let failures = 0;
 function check(name: string, ok: boolean) {
@@ -60,6 +62,14 @@ check("pattern that would flag normal token transfers is NOT approvable", t2.fal
 const learned = { id: "new-hack", incidentName: "New hack", ...p1 };
 const r = checkSafeTx({ ...base, tx: { ...newHackTx, to: contacts[0] }, patterns: [learned] });
 check("approved learned pattern blocks a matching transaction", r.verdict === "block" && r.findings.some((f) => f.rule === "LEARNED:new-hack"));
+
+// ---- live hack feed retrieval (on the committed snapshot)
+const feed = (snapshot as unknown as { hacks: Hack[] }).hacks;
+check("hack feed snapshot has 1,000+ incidents", feed.length > 1000);
+check("delegatecall finding → similar incidents include Bybit", similarHacks(feed, ["MS_DELEGATECALL"]).some((h) => h.name === "Bybit"));
+check("unhealthy laptop finding → similar incidents include the Binance CEX breach", similarHacks(feed, ["MS_DEVICE_UNHEALTHY"], { chain: "BSC" }).some((h) => /Binance/.test(h.name)));
+check("no findings → no similar incidents (retrieval never invents context)", similarHacks(feed, []).length === 0);
+check("search 'signer phishing' finds Bybit", searchHacks(feed, "signer phishing").some((h) => h.name === "Bybit"));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll multisig checks PASS");
 process.exit(failures ? 1 : 0);

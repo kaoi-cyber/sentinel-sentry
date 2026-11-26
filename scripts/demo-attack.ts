@@ -36,7 +36,7 @@ function persistence() {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.sentry-demo.updater</string>
-  <!-- Sentinel Sentry DEMO. Disabled and harmless: it would only run /usr/bin/true. -->
+  <!-- Sentry DEMO. Disabled and harmless: it would only run /usr/bin/true. -->
   <key>Disabled</key><true/>
   <key>ProgramArguments</key><array><string>/usr/bin/true</string></array>
 </dict>
@@ -83,7 +83,7 @@ function cleanup() {
 async function main() {
   if (process.argv.includes("--cleanup")) return cleanup();
   const step = process.argv.includes("--step") ? process.argv[process.argv.indexOf("--step") + 1] : "all";
-  console.log("Sentinel Sentry — HARMLESS demo attack (testnet only)");
+  console.log("Sentry — HARMLESS demo attack (testnet only)");
   if (step === "all" || step === "persistence") persistence();
   if (step === "all") await wait(6000);
   if (step === "all" || step === "clipboard") await clipboard();

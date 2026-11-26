@@ -128,7 +128,7 @@ export function Dashboard() {
             onClick={() => {
               const next = !voiceOn;
               setVoiceOn(next);
-              if (next) speak("Voice alerts are on. Sentinel Sentry is watching this laptop.");
+              if (next) speak("Voice alerts are on. Sentry is watching this laptop.");
               else if ("speechSynthesis" in window) speechSynthesis.cancel();
             }}
             className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${voiceOn ? "border-bnb bg-bnb/15 text-text" : "border-line text-muted hover:text-text"}`}

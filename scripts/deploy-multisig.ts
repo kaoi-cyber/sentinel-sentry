@@ -1,5 +1,5 @@
 // Deploys a real Safe multisig (official Safe v1.4.1 contracts, unmodified) with the
-// Sentinel Sentry agent attached as its guard:
+// Sentry agent attached as its guard:
 //   - Safe singleton, proxy factory and MultiSendCallOnly
 //   - a 2-of-3 Safe owned by three throwaway TESTNET signer keys (they stand in for three
 //     team members' laptops; keys go to .env.local as SAFE_OWNER_KEYS, never printed)
