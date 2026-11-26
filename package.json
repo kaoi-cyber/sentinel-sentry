@@ -1,0 +1,41 @@
+{
+  "name": "sentinel-sentry",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "compile:contract": "tsx scripts/compile-contract.ts",
+    "check:contract": "tsx scripts/check-contract.ts",
+    "check:rules": "tsx scripts/check-rules.ts",
+    "setup": "tsx scripts/setup.ts",
+    "deploy": "tsx scripts/deploy.ts",
+    "agent": "tsx scripts/agent.ts",
+    "demo:attack": "tsx scripts/demo-attack.ts",
+    "demo:cleanup": "tsx scripts/demo-attack.ts --cleanup",
+    "owner": "tsx scripts/owner.ts"
+  },
+  "dependencies": {
+    "lucide-react": "^1.57.0",
+    "next": "15.5.28",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "viem": "^2.57.7"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "15.5.28",
+    "solc": "^0.8.37",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.15",
+    "typescript": "^5"
+  }
+}

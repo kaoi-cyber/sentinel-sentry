@@ -1,0 +1,62 @@
+@import "tailwindcss";
+
+/* Sentinel palette: deep navy ink, electric blue, violet, gold highlight. */
+@theme {
+  --color-ink: #060a18;
+  --color-surface: #0d1430;
+  --color-surface-2: #131c3f;
+  --color-line: #222d5a;
+  --color-text: #e8eeff;
+  --color-muted: #94a0c8;
+  --color-blue: #4f7cff;
+  --color-violet: #8b5cf6;
+  --color-gold: #edb541;
+  --color-safe: #34d399;
+  --color-warn: #fbbf24;
+  --color-danger: #f87171;
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background:
+    radial-gradient(60rem 40rem at 15% -10%, rgb(79 124 255 / 0.16), transparent 60%),
+    radial-gradient(50rem 35rem at 95% 10%, rgb(139 92 246 / 0.14), transparent 60%),
+    var(--color-ink);
+  color: var(--color-text);
+}
+
+.card {
+  background: linear-gradient(180deg, rgb(19 28 63 / 0.92), rgb(13 20 48 / 0.92));
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+}
+
+.frozen-glow {
+  box-shadow: 0 0 0 1px rgb(248 113 113 / 0.6), 0 0 60px -12px rgb(248 113 113 / 0.55);
+}
+
+.healthy-glow {
+  box-shadow: 0 0 0 1px rgb(52 211 153 / 0.45), 0 0 50px -16px rgb(52 211 153 / 0.45);
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.pulse-dot {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+.slide-in {
+  animation: slide-in 0.35s ease-out;
+}

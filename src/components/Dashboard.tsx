@@ -1,0 +1,493 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  ExternalLink,
+  Laptop,
+  Lock,
+  LockOpen,
+  Power,
+  Puzzle,
+  Radio,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Unplug,
+  Volume2,
+  VolumeX,
+  Wallet,
+  Wifi,
+} from "lucide-react";
+import type { getStatus } from "@/lib/server/status";
+import type { Finding } from "@/lib/sentry/rules";
+import { connectOwner, friendlyError, ownerAction } from "@/lib/client/ownerWallet";
+import { speak } from "@/lib/client/voice";
+
+type Status = Awaited<ReturnType<typeof getStatus>>;
+type Ready = Extract<Status, { ready: true }>;
+
+const CHECK_ICONS: Record<string, typeof Radio> = {
+  tripwire: Wallet,
+  persistence: Power,
+  clipboard: ClipboardCheck,
+  network: Wifi,
+  extensions: Puzzle,
+};
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const timeAgo = (iso: string) => {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(iso).toLocaleTimeString();
+};
+
+export function Dashboard() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const seen = useRef<Set<string> | null>(null);
+  const lastFrozen = useRef<boolean | null>(null);
+
+  const refresh = useCallback(async () => {
+    const s = (await fetch("/api/status", { cache: "no-store" }).then((r) => r.json()).catch(() => null)) as Status | null;
+    if (s) setStatus(s);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 1500);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  // Speak alerts that are new since the page opened.
+  useEffect(() => {
+    const findings = status?.agent?.findings ?? [];
+    if (seen.current === null) {
+      seen.current = new Set(findings.map((f) => f.id));
+    } else {
+      for (const f of [...findings].reverse()) {
+        if (seen.current.has(f.id)) continue;
+        seen.current.add(f.id);
+        if (voiceOn) speak(f.spoken);
+      }
+    }
+    if (status?.ready) {
+      const fz = status.guard.frozen;
+      if (lastFrozen.current === true && fz === false && voiceOn) speak("The treasury guard was unfrozen from the second device.");
+      lastFrozen.current = fz;
+    }
+  }, [status, voiceOn]);
+
+  if (!status) return <Shell><p className="text-muted">Loading…</p></Shell>;
+  if (!status.ready)
+    return (
+      <Shell>
+        <div className="card p-6">
+          <h2 className="text-lg font-semibold">Not connected to a guard yet</h2>
+          <p className="mt-2 text-muted">
+            {"error" in status && status.error ? `Chain error: ${status.error}` : "Run `npm run setup`, fund the reporter wallet, then `npm run deploy` and `npm run agent`."}
+          </p>
+        </div>
+      </Shell>
+    );
+
+  return (
+    <Shell
+      right={
+        <div className="flex items-center gap-2">
+          <AgentBadge online={status.agentOnline} />
+          <button
+            onClick={() => {
+              const next = !voiceOn;
+              setVoiceOn(next);
+              if (next) speak("Voice alerts are on. Sentinel Sentry is watching this laptop.");
+              else if ("speechSynthesis" in window) speechSynthesis.cancel();
+            }}
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${voiceOn ? "border-blue bg-blue/15 text-text" : "border-line text-muted hover:text-text"}`}
+          >
+            {voiceOn ? <Volume2 size={15} /> : <VolumeX size={15} />} Voice alerts {voiceOn ? "on" : "off"}
+          </button>
+        </div>
+      }
+    >
+      <StatusBand s={status} />
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_380px]">
+        <div className="space-y-6">
+          <Alerts findings={status.agent?.findings ?? []} />
+          <Checks s={status} />
+        </div>
+        <div className="space-y-6">
+          <LaptopPanel s={status} onDone={refresh} />
+          <OwnerPanel s={status} onDone={refresh} />
+          <Activity s={status} />
+        </div>
+      </div>
+      <Privacy />
+    </Shell>
+  );
+}
+
+function Shell({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <div className="mx-auto max-w-7xl px-5 py-6">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-blue to-violet">
+            <ShieldCheck size={22} />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Sentinel Sentry</h1>
+            <p className="text-sm text-muted">One laptop can&apos;t move the money alone · BNB Chain testnet</p>
+          </div>
+        </div>
+        {right}
+      </header>
+      {children}
+    </div>
+  );
+}
+
+function AgentBadge({ online }: { online: boolean }) {
+  return (
+    <span className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${online ? "border-safe/40 text-safe" : "border-danger/50 text-danger"}`}>
+      <span className={`h-2 w-2 rounded-full ${online ? "pulse-dot bg-safe" : "bg-danger"}`} />
+      {online ? "Agent watching" : "Agent offline"}
+    </span>
+  );
+}
+
+function StatusBand({ s }: { s: Ready }) {
+  const healthy = s.agent?.healthy ?? false;
+  const g = s.guard;
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <div className={`card p-5 ${healthy ? "healthy-glow" : "frozen-glow"}`}>
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-2 text-sm text-muted">
+            <Laptop size={16} /> This laptop {s.agent ? `· ${s.agent.agent.hostname}` : ""}
+          </div>
+          {healthy ? <ShieldCheck className="text-safe" /> : <ShieldAlert className="text-danger" />}
+        </div>
+        <div className={`mt-2 text-3xl font-semibold ${healthy ? "text-safe" : "text-danger"}`}>{healthy ? "Healthy" : "Compromised"}</div>
+        <p className="mt-1 text-sm text-muted">
+          {healthy ? "No warning signs. Health reports keep the guard open." : "Warning signs found. Treated as unsafe until a person reviews it."}
+        </p>
+        <p className="mt-3 text-xs text-muted">
+          Last on-chain report:{" "}
+          {g.lastReportAgeSec === null ? "none yet" : `${g.lastReportAgeSec}s ago · ${g.lastHealthy ? "healthy" : "unhealthy"} · ${g.lastReportHash.slice(0, 12)}…`}
+          {!g.reportFresh && g.lastHealthy && g.lastReportAgeSec !== null ? " · too old" : ""}
+        </p>
+      </div>
+      <div className={`card p-5 ${g.frozen ? "frozen-glow" : ""}`}>
+        <div className="flex items-start justify-between">
+          <div className="flex items-center gap-2 text-sm text-muted">
+            <Wallet size={16} /> Treasury guard ·{" "}
+            {g.explorer ? (
+              <a href={g.explorer} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-blue hover:underline">
+                {short(g.address)} <ExternalLink size={12} />
+              </a>
+            ) : (
+              <span className="font-mono">{short(g.address)}</span>
+            )}
+          </div>
+          {g.frozen ? <Lock className="text-danger" /> : <LockOpen className="text-safe" />}
+        </div>
+        <div className={`mt-2 text-3xl font-semibold ${g.frozen ? "text-danger" : "text-safe"}`}>{g.frozen ? "Frozen" : "Open"}</div>
+        <p className="mt-1 text-sm text-muted">{g.frozen ? g.freezeReason : "Small payments go out when the laptop is healthy. Bigger ones need the second device."}</p>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          <span>Balance <b className="text-text">{Number(g.balance).toFixed(4)} tBNB</b></span>
+          <span>Per payment ≤ <b className="text-text">{g.perTxLimit}</b></span>
+          <span>Daily ≤ <b className="text-text">{g.dailyLimit}</b> (spent {Number(g.spentToday).toFixed(3)})</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Alerts({ findings }: { findings: Finding[] }) {
+  const [busy, setBusy] = useState(false);
+  const open = findings.filter((f) => !f.resolved);
+  return (
+    <section className="card p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <AlertTriangle size={18} className="text-gold" /> Alerts
+          {open.length > 0 && <span className="rounded-full bg-danger/20 px-2 py-0.5 text-xs text-danger">{open.length} open</span>}
+        </h2>
+        {open.length > 0 && (
+          <button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await fetch("/api/resolve", { method: "POST" });
+              setTimeout(() => setBusy(false), 2500);
+            }}
+            className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:border-blue hover:text-text disabled:opacity-50"
+            title="A person has checked the laptop. The agent takes a fresh baseline and reports healthy. The guard stays frozen until the second device unfreezes it."
+          >
+            {busy ? "Re-checking…" : "Mark reviewed"}
+          </button>
+        )}
+      </div>
+      {findings.length === 0 ? (
+        <p className="mt-4 flex items-center gap-2 text-sm text-muted">
+          <CheckCircle2 size={16} className="text-safe" /> Nothing suspicious so far.
+        </p>
+      ) : (
+        <ul className="mt-4 space-y-3">
+          {findings.slice(0, 8).map((f) => (
+            <li key={f.id} className={`slide-in rounded-xl border p-4 ${f.resolved ? "border-line opacity-55" : f.severity === "medium" ? "border-warn/40 bg-warn/5" : "border-danger/40 bg-danger/5"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Severity s={f.severity} />
+                <span className="font-medium">{f.title}</span>
+                <span className="ml-auto text-xs text-muted">{f.resolved ? "reviewed · " : ""}{timeAgo(f.at)}</span>
+              </div>
+              <p className="mt-2 text-sm text-muted">{f.explanation}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-muted">{f.rule}</span>
+                {Object.entries(f.evidence).map(([k, v]) => (
+                  <span key={k} className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-muted">
+                    {k}: {v.length > 46 ? `${v.slice(0, 20)}…${v.slice(-20)}` : v}
+                  </span>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Severity({ s }: { s: Finding["severity"] }) {
+  const cls = s === "critical" ? "bg-danger text-ink" : s === "high" ? "bg-danger/25 text-danger" : "bg-warn/20 text-warn";
+  return <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${cls}`}>{s}</span>;
+}
+
+function Checks({ s }: { s: Ready }) {
+  const checks = s.agent?.checks ?? {};
+  return (
+    <section className="card p-5">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <Radio size={18} className="text-blue" /> What the agent is watching
+      </h2>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {Object.entries(checks).map(([id, c]) => {
+          const Icon = CHECK_ICONS[id] ?? Radio;
+          const tone = c.status === "alert" ? "text-danger" : c.status === "ok" ? "text-safe" : "text-muted";
+          return (
+            <div key={id} className={`rounded-xl border p-3 ${c.status === "alert" ? "border-danger/50 bg-danger/5" : "border-line bg-surface/60"}`}>
+              <div className="flex items-center gap-2">
+                <Icon size={16} className={tone} />
+                <span className="text-sm font-medium">{c.label}</span>
+                <span className={`ml-auto text-[11px] font-semibold uppercase ${tone}`}>{c.status === "off" ? "off" : c.status}</span>
+              </div>
+              <p className="mt-1.5 text-xs text-muted">{c.detail}</p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+type WithdrawResult = { outcome?: "sent" | "held" | "blocked"; reason?: string | null; amount?: string; explorer?: string | null; txHash?: string; error?: string };
+
+function LaptopPanel({ s, onDone }: { s: Ready; onDone: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [results, setResults] = useState<WithdrawResult[]>([]);
+  const request = async (amount: string) => {
+    setBusy(amount);
+    const r = (await fetch("/api/withdraw", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount }) })
+      .then((x) => x.json())
+      .catch((e) => ({ error: String(e) }))) as WithdrawResult;
+    setResults((prev) => [r, ...prev].slice(0, 4));
+    setBusy(null);
+    onDone();
+  };
+  return (
+    <section className="card p-5">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <Laptop size={18} className="text-blue" /> Laptop requests a withdrawal
+      </h2>
+      <p className="mt-1 text-xs text-muted">
+        Sent from the laptop&apos;s ops wallet {short(s.guard.operator)}. The contract decides, not this page. (Demo payments go to the owner&apos;s own wallet.)
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button onClick={() => request("0.005")} disabled={!!busy} className="rounded-lg bg-blue px-3 py-2 text-sm font-medium hover:bg-blue/85 disabled:opacity-50">
+          {busy === "0.005" ? "Sending…" : "Pay 0.005 tBNB"}
+          <span className="block text-[11px] font-normal opacity-80">within limits</span>
+        </button>
+        <button onClick={() => request("0.02")} disabled={!!busy} className="rounded-lg border border-blue/60 px-3 py-2 text-sm font-medium hover:bg-blue/10 disabled:opacity-50">
+          {busy === "0.02" ? "Sending…" : "Pay 0.02 tBNB"}
+          <span className="block text-[11px] font-normal text-muted">above per-payment limit</span>
+        </button>
+      </div>
+      <ul className="mt-3 space-y-2">
+        {results.map((r, i) => (
+          <li key={i} className={`slide-in rounded-lg border px-3 py-2 text-sm ${r.error || r.outcome === "blocked" ? "border-danger/50 bg-danger/5" : r.outcome === "held" ? "border-warn/50 bg-warn/5" : "border-safe/40 bg-safe/5"}`}>
+            {r.error ? (
+              <span className="text-danger">{r.error}</span>
+            ) : (
+              <>
+                <b className={r.outcome === "sent" ? "text-safe" : r.outcome === "held" ? "text-warn" : "text-danger"}>{r.outcome === "sent" ? "Sent" : r.outcome === "held" ? "Held for second device" : "Blocked on-chain"}</b>{" "}
+                {r.amount} tBNB
+                {r.reason && <span className="block text-xs text-muted">{r.reason}</span>}
+                {r.explorer && (
+                  <a href={r.explorer} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-blue hover:underline">
+                    View transaction <ExternalLink size={11} />
+                  </a>
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function OwnerPanel({ s, onDone }: { s: Ready; onDone: () => void }) {
+  const [account, setAccount] = useState<`0x${string}` | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const g = s.guard;
+  const isOwner = account && account.toLowerCase() === g.owner.toLowerCase();
+
+  const act = async (key: string, fn: "approve" | "reject" | "unfreeze", args: unknown[] = []) => {
+    if (!account) return;
+    setBusy(key);
+    setMsg(null);
+    try {
+      await ownerAction(g.address, account, fn, args);
+      setMsg(fn === "unfreeze" ? "Guard unfrozen." : fn === "approve" ? "Approved and sent." : "Rejected.");
+      onDone();
+    } catch (e) {
+      setMsg(friendlyError(e));
+    }
+    setBusy(null);
+  };
+
+  return (
+    <section className="card p-5">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <Smartphone size={18} className="text-violet" /> Second device (owner)
+      </h2>
+      <p className="mt-1 text-xs text-muted">
+        Only the owner wallet {short(g.owner)} can approve held payments or unfreeze. A hacked laptop can&apos;t.
+      </p>
+      {s.chain !== "bscTestnet" ? (
+        <p className="mt-3 text-xs text-muted">Local rehearsal chain: use <code className="font-mono">npm run owner</code> instead of a browser wallet.</p>
+      ) : !account ? (
+        <button
+          onClick={async () => {
+            try {
+              setAccount(await connectOwner());
+              setMsg(null);
+            } catch (e) {
+              setMsg(friendlyError(e));
+            }
+          }}
+          className="mt-3 w-full rounded-lg bg-violet px-3 py-2 text-sm font-medium hover:bg-violet/85"
+        >
+          Connect owner wallet
+        </button>
+      ) : (
+        <p className={`mt-3 text-xs ${isOwner ? "text-safe" : "text-danger"}`}>
+          {isOwner ? "Connected as owner" : "Connected wallet is not the owner"} · {short(account)}
+        </p>
+      )}
+
+      {g.frozen && (
+        <button
+          disabled={!isOwner || !!busy}
+          onClick={() => act("unfreeze", "unfreeze")}
+          className="mt-3 w-full rounded-lg border border-danger/60 px-3 py-2 text-sm font-medium text-danger hover:bg-danger/10 disabled:opacity-40"
+        >
+          {busy === "unfreeze" ? "Confirm in wallet…" : "Unfreeze guard"}
+        </button>
+      )}
+
+      <div className="mt-4">
+        <div className="text-xs font-medium uppercase tracking-wide text-muted">Waiting for approval</div>
+        {g.pending.length === 0 ? (
+          <p className="mt-2 text-sm text-muted">Nothing waiting.</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {g.pending.map((p) => (
+              <li key={p.id} className="flex items-center gap-2 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-sm">
+                <span>
+                  #{p.id} · <b>{p.amount} tBNB</b> → <span className="font-mono text-xs">{short(p.to)}</span>
+                </span>
+                <span className="ml-auto flex gap-1">
+                  <button disabled={!isOwner || !!busy || g.frozen} onClick={() => act(`a${p.id}`, "approve", [BigInt(p.id)])} className="rounded bg-safe/20 px-2 py-1 text-xs text-safe disabled:opacity-40">
+                    {busy === `a${p.id}` ? "…" : "Approve"}
+                  </button>
+                  <button disabled={!isOwner || !!busy} onClick={() => act(`r${p.id}`, "reject", [BigInt(p.id)])} className="rounded bg-danger/20 px-2 py-1 text-xs text-danger disabled:opacity-40">
+                    {busy === `r${p.id}` ? "…" : "Reject"}
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {msg && <p className="mt-3 text-xs text-muted">{msg}</p>}
+    </section>
+  );
+}
+
+function Activity({ s }: { s: Ready }) {
+  const tone = { good: "bg-safe", warn: "bg-warn", bad: "bg-danger", info: "bg-blue" } as const;
+  return (
+    <section className="card p-5">
+      <h2 className="flex items-center gap-2 font-semibold">
+        <Unplug size={18} className="text-gold" /> On-chain record
+      </h2>
+      <p className="mt-1 text-xs text-muted">Every report, freeze, payment and refusal is an event on the guard contract.</p>
+      <ul className="mt-3 max-h-80 space-y-2 overflow-auto pr-1">
+        {s.activity.length === 0 && <li className="text-sm text-muted">No events yet.</li>}
+        {s.activity.map((a) => (
+          <li key={a.txHash + a.event} className="flex gap-2 text-sm">
+            <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${tone[a.tone]}`} />
+            <span className="min-w-0">
+              <span className="break-words">{a.text}</span>
+              {a.explorer && (
+                <a href={a.explorer} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center text-blue hover:underline">
+                  <ExternalLink size={11} />
+                </a>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Privacy() {
+  return (
+    <section className="mt-6 grid gap-4 md:grid-cols-2">
+      <div className="card p-5 text-sm">
+        <h3 className="font-semibold text-safe">Sentry watches</h3>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+          <li>A bait wallet planted on the laptop (on-chain tripwire)</li>
+          <li>New startup items (how malware survives restarts)</li>
+          <li>Wallet addresses in the clipboard, only to spot swaps</li>
+          <li>Unsigned programs that start talking to the internet</li>
+          <li>New browser extensions</li>
+        </ul>
+      </div>
+      <div className="card p-5 text-sm">
+        <h3 className="font-semibold text-danger">Sentry never collects</h3>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
+          <li>Keystrokes, screenshots or screen recordings</li>
+          <li>Browsing history, messages or file contents</li>
+          <li>Any clipboard text that is not a wallet address</li>
+        </ul>
+        <p className="mt-2 text-xs text-muted">The employee sees exactly what the agent sees, on this page. Only a hash of each health report goes on-chain.</p>
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,328 @@
+// Sentinel Sentry — the agent that runs on the work laptop.  npm run agent
+//
+// It watches a few precise security signals (never keystrokes, screens, files' contents or
+// browsing), decides with fixed rules (src/lib/sentry/rules.ts) and acts on-chain:
+//   healthy    → posts a signed health report hash to SentryGuard every few minutes
+//   high/crit. → freezes SentryGuard and posts an unhealthy report, straight away
+// The dashboard reads .sentry/state.json, which this agent keeps up to date.
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import type { Address, Hex } from "viem";
+import { chainName, explorerTx, GUARD_ABI, loadDeployment, publicClient, walletFor } from "../src/lib/chain/config";
+import {
+  buildReport,
+  checkClipboard,
+  FREEZES,
+  isHealthy,
+  makeFinding,
+  newItems,
+  reportHash,
+  RULES,
+  tripwireFired,
+  type CheckId,
+  type ClipboardMemory,
+  type Finding,
+  type RuleId,
+  type TripwireState,
+} from "../src/lib/sentry/rules";
+import { loadEnv, RESOLVE_FILE, ROOT, STATE_DIR, STATE_FILE } from "./env";
+
+loadEnv();
+const run = promisify(execFile);
+const HOME = os.homedir();
+const REPORT_EVERY_MS = Number(process.env.SENTRY_REPORT_EVERY_MS || 4 * 60_000);
+
+const deployment = loadDeployment(ROOT);
+if (!deployment) {
+  console.error("No deployment found. Run `npm run setup` and `npm run deploy` first.");
+  process.exit(1);
+}
+const GUARD = deployment.guard;
+const TRIPWIRE = deployment.tripwire;
+const pub = publicClient();
+const reporter = walletFor("REPORTER_KEY");
+
+// ------------------------------------------------------------------ state
+
+type CheckState = { label: string; status: "ok" | "alert" | "off"; detail: string; lastRun: string | null };
+type ChainAction = { kind: "report" | "freeze"; healthy?: boolean; hash?: Hex; reason?: string; txHash: Hex | null; explorer: string | null; at: string; error?: string };
+
+const state = {
+  schema: "sentry-agent-state-1.0",
+  agent: { pid: process.pid, startedAt: new Date().toISOString(), lastTick: new Date().toISOString(), chain: chainName(), hostname: os.hostname(), guard: GUARD, tripwire: TRIPWIRE },
+  checks: {
+    tripwire: { label: "Tripwire wallet", status: "off", detail: "Starting…", lastRun: null },
+    persistence: { label: "Startup items", status: "off", detail: "Starting…", lastRun: null },
+    clipboard: { label: "Clipboard address swap", status: "off", detail: "Starting…", lastRun: null },
+    network: { label: "Unsigned programs online", status: "off", detail: "Starting…", lastRun: null },
+    extensions: { label: "Browser extensions", status: "off", detail: "Starting…", lastRun: null },
+  } as Record<CheckId, CheckState>,
+  findings: [] as Finding[],
+  healthy: true,
+  actions: [] as ChainAction[],
+  lastError: null as string | null,
+};
+
+function save() {
+  state.agent.lastTick = new Date().toISOString();
+  state.healthy = isHealthy(state.findings);
+  mkdirSync(STATE_DIR, { recursive: true });
+  const tmp = STATE_FILE + ".tmp";
+  writeFileSync(tmp, JSON.stringify(state, null, 2));
+  renameSync(tmp, STATE_FILE);
+}
+
+function setCheck(id: CheckId, status: CheckState["status"], detail: string) {
+  const c = state.checks[id];
+  // A check that raised an unresolved finding stays in "alert".
+  const open = state.findings.some((f) => f.check === id && !f.resolved && FREEZES[f.severity]);
+  c.status = open ? "alert" : status;
+  c.detail = detail;
+  c.lastRun = new Date().toISOString();
+}
+
+const log = (...a: unknown[]) => console.log(new Date().toLocaleTimeString(), ...a);
+
+// ------------------------------------------------------------------ chain actions (one at a time)
+
+let queue: Promise<unknown> = Promise.resolve();
+function enqueue(task: () => Promise<void>) {
+  queue = queue.then(task).catch((e) => {
+    state.lastError = e instanceof Error ? e.message.split("\n")[0] : String(e);
+    log("Chain error:", state.lastError);
+    save();
+  });
+  return queue;
+}
+
+function checkStatuses() {
+  return Object.fromEntries(Object.entries(state.checks).map(([k, v]) => [k, v.status])) as Record<CheckId, "ok" | "alert" | "off">;
+}
+
+function sendReport() {
+  return enqueue(async () => {
+    const report = buildReport({ hostname: os.hostname(), platform: process.platform, checks: checkStatuses(), findings: state.findings });
+    const hash = reportHash(report);
+    mkdirSync(path.join(STATE_DIR, "reports"), { recursive: true });
+    writeFileSync(path.join(STATE_DIR, "reports", `${hash}.json`), JSON.stringify(report, null, 2));
+    const txHash = await reporter.writeContract({ address: GUARD, abi: GUARD_ABI, functionName: "reportHealth", args: [hash, report.healthy] });
+    await pub.waitForTransactionReceipt({ hash: txHash });
+    state.actions.unshift({ kind: "report", healthy: report.healthy, hash, txHash, explorer: explorerTx(txHash), at: new Date().toISOString() });
+    state.actions = state.actions.slice(0, 30);
+    state.lastError = null;
+    lastReportAt = Date.now();
+    log(`Health report on-chain: ${report.healthy ? "HEALTHY" : "UNHEALTHY"} ${hash.slice(0, 12)}…`);
+    save();
+  });
+}
+
+function freezeGuard(reason: string) {
+  return enqueue(async () => {
+    const frozen = (await pub.readContract({ address: GUARD, abi: GUARD_ABI, functionName: "frozen" })) as boolean;
+    if (frozen) return;
+    const txHash = await reporter.writeContract({ address: GUARD, abi: GUARD_ABI, functionName: "freeze", args: [reason] });
+    await pub.waitForTransactionReceipt({ hash: txHash });
+    state.actions.unshift({ kind: "freeze", reason, txHash, explorer: explorerTx(txHash), at: new Date().toISOString() });
+    log(`FROZE the guard: ${reason}`);
+    save();
+  });
+}
+
+let lastReportAt = 0;
+
+function raise(rule: RuleId, evidence: Record<string, string>) {
+  const f = makeFinding(rule, evidence);
+  state.findings.unshift(f);
+  state.findings = state.findings.slice(0, 50);
+  log(`[${f.severity.toUpperCase()}] ${f.title}`, evidence);
+  if (FREEZES[f.severity]) {
+    state.checks[f.check].status = "alert";
+    freezeGuard(RULES[rule].title);
+    sendReport();
+  }
+  save();
+}
+
+// ------------------------------------------------------------------ collectors
+
+const listDir = (dir: string): string[] => {
+  try {
+    return readdirSync(dir).map((n) => path.join(dir, n));
+  } catch {
+    return [];
+  }
+};
+
+// 1. Startup items (macOS LaunchAgents / LaunchDaemons)
+const STARTUP_DIRS = [path.join(HOME, "Library/LaunchAgents"), "/Library/LaunchAgents", "/Library/LaunchDaemons"];
+const startupNow = () => STARTUP_DIRS.flatMap(listDir).filter((p) => p.endsWith(".plist"));
+let startupBase = new Set<string>();
+
+function checkPersistence() {
+  const now = startupNow();
+  for (const p of newItems(startupBase, now)) {
+    startupBase.add(p);
+    raise("NEW_STARTUP_ITEM", { path: p });
+  }
+  setCheck("persistence", "ok", `${now.length} startup items, none new`);
+}
+
+// 2. Browser extensions (Chrome, Brave, Edge, Arc profiles)
+const BROWSER_ROOTS = [
+  "Library/Application Support/Google/Chrome",
+  "Library/Application Support/BraveSoftware/Brave-Browser",
+  "Library/Application Support/Microsoft Edge",
+  "Library/Application Support/Arc/User Data",
+].map((p) => path.join(HOME, p));
+const extensionsNow = () =>
+  BROWSER_ROOTS.flatMap((root) => listDir(root).filter((p) => /\/(Default|Profile \d+)$/.test(p)).flatMap((profile) => listDir(path.join(profile, "Extensions")))).filter(
+    (p) => /\/[a-p]{32}$/.test(p),
+  );
+let extensionBase = new Set<string>();
+
+function checkExtensions() {
+  const now = extensionsNow();
+  for (const p of newItems(extensionBase, now)) {
+    extensionBase.add(p);
+    raise("NEW_BROWSER_EXTENSION", { id: path.basename(p), browser: p.split("/Application Support/")[1]?.split("/")[0] ?? "browser" });
+  }
+  setCheck("extensions", "ok", `${now.length} extensions known, none new`);
+}
+
+// 3. Clipboard — only wallet addresses are looked at; nothing else is stored.
+let clip: ClipboardMemory = null;
+let lastClipText = "";
+
+async function checkClipboardOnce() {
+  try {
+    const { stdout } = await run("pbpaste", [], { timeout: 2000, maxBuffer: 1024 * 1024 });
+    if (stdout === lastClipText) return setCheck("clipboard", "ok", clip ? `Watching last copied address ${clip.address.slice(0, 6)}…${clip.address.slice(-4)}` : "No wallet address copied yet");
+    const before = clip;
+    lastClipText = stdout;
+    const r = checkClipboard(clip, stdout, Date.now());
+    clip = r.memory;
+    if (r.finding && before) raise(r.finding, { copied: before.address, now_in_clipboard: clip!.address });
+    setCheck("clipboard", "ok", clip ? `Watching last copied address ${clip.address.slice(0, 6)}…${clip.address.slice(-4)}` : "No wallet address copied yet");
+  } catch {
+    setCheck("clipboard", "off", "Clipboard not available");
+  }
+}
+
+// 4. Programs with internet connections that have no code signature
+let networkBase = new Set<string>();
+const signedCache = new Map<string, boolean>();
+
+async function networkPrograms(): Promise<string[]> {
+  const [{ stdout: lsof }, { stdout: ps }] = await Promise.all([
+    run("lsof", ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fp"], { timeout: 8000, maxBuffer: 8 * 1024 * 1024 }).catch((e) => ({ stdout: e.stdout ?? "" })),
+    run("ps", ["-axo", "pid=,comm="], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 }),
+  ]);
+  const pids = new Set(lsof.split("\n").filter((l: string) => l.startsWith("p")).map((l: string) => l.slice(1)));
+  const paths = new Set<string>();
+  for (const line of ps.split("\n")) {
+    const m = line.trim().match(/^(\d+)\s+(.+)$/);
+    if (m && pids.has(m[1]) && m[2].startsWith("/")) paths.add(m[2]);
+  }
+  return [...paths];
+}
+
+async function isSigned(p: string): Promise<boolean> {
+  if (signedCache.has(p)) return signedCache.get(p)!;
+  const ok = await run("codesign", ["-v", p], { timeout: 8000 }).then(() => true, () => false);
+  signedCache.set(p, ok);
+  return ok;
+}
+
+async function checkNetwork() {
+  try {
+    const now = await networkPrograms();
+    for (const p of newItems(networkBase, now)) {
+      networkBase.add(p);
+      if (!(await isSigned(p))) raise("UNSIGNED_NETWORK", { program: p });
+    }
+    setCheck("network", "ok", `${now.length} programs online, all known or signed`);
+  } catch {
+    setCheck("network", "off", "Could not list network connections");
+  }
+}
+
+// 5. Tripwire wallet on-chain
+let tripBase: TripwireState | null = null;
+
+async function tripwireState(): Promise<TripwireState> {
+  const [nonce, balance] = await Promise.all([pub.getTransactionCount({ address: TRIPWIRE as Address }), pub.getBalance({ address: TRIPWIRE as Address })]);
+  return { nonce, balance };
+}
+
+async function checkTripwire() {
+  try {
+    const now = await tripwireState();
+    if (!tripBase) tripBase = now;
+    if (tripwireFired(tripBase, now)) {
+      const evidence = { wallet: TRIPWIRE, transactions_sent: String(now.nonce - tripBase.nonce), balance_wei_before: String(tripBase.balance), balance_wei_now: String(now.balance) };
+      tripBase = now;
+      raise("TRIPWIRE_USED", evidence);
+    } else if (now.balance > tripBase.balance) tripBase = now;
+    setCheck("tripwire", "ok", `Bait wallet ${TRIPWIRE.slice(0, 6)}…${TRIPWIRE.slice(-4)} untouched (${now.nonce} txs)`);
+  } catch {
+    setCheck("tripwire", "off", "Chain not reachable");
+  }
+}
+
+// ------------------------------------------------------------------ baseline + resolve
+
+async function baseline() {
+  startupBase = new Set(startupNow());
+  extensionBase = new Set(extensionsNow());
+  networkBase = new Set(await networkPrograms().catch(() => []));
+  tripBase = await tripwireState().catch(() => null);
+  clip = null;
+}
+
+async function checkResolve() {
+  if (!existsSync(RESOLVE_FILE)) return;
+  rmSync(RESOLVE_FILE, { force: true });
+  for (const f of state.findings) f.resolved = true;
+  await baseline();
+  for (const id of Object.keys(state.checks) as CheckId[]) setCheck(id, "ok", "Re-checked after review");
+  log("Findings marked as reviewed. New baseline taken. Sending a healthy report.");
+  save();
+  sendReport();
+}
+
+// ------------------------------------------------------------------ main loop
+
+async function main() {
+  log(`Sentinel Sentry agent · chain ${chainName()} · guard ${GUARD}`);
+  log("Watching: tripwire wallet, startup items, clipboard addresses, unsigned programs online, browser extensions.");
+  log("Not watching: keystrokes, screen, file contents, browsing. Only addresses are read from the clipboard.");
+  await baseline();
+  await Promise.all([checkTripwire(), checkNetwork()]);
+  checkPersistence();
+  checkExtensions();
+  await checkClipboardOnce();
+  save();
+  sendReport();
+
+  setInterval(checkClipboardOnce, 700);
+  setInterval(() => {
+    checkPersistence();
+    checkExtensions();
+    save();
+  }, 2000);
+  setInterval(() => checkTripwire().then(save), 3000);
+  setInterval(() => checkNetwork().then(save), 6000);
+  setInterval(() => checkResolve(), 1000);
+  setInterval(() => {
+    if (isHealthy(state.findings) && Date.now() - lastReportAt > REPORT_EVERY_MS) sendReport();
+  }, 10_000);
+  setInterval(save, 2000);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
