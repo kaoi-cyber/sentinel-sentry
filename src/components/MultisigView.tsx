@@ -14,6 +14,9 @@ type Verdict = CheckResult & { decidedAt: string; onchain: { kind: string; txHas
 type Execution = { ok: boolean; txHash: string | null; explorer: string | null; reason: string | null; at: string };
 type Proposal = {
   id: string;
+  tx?: { nonce: string };
+  signatures?: string;
+  safeTxHash?: string;
   scenario: string;
   title: string;
   shown: string;
@@ -28,10 +31,11 @@ type Status =
   | { ready: false }
   | {
       ready: true;
+      mode?: "public";
       chain: string;
       safe: { address: string; explorer: string | null; owners: string[]; threshold: number; nonce: number; balance: string };
       guard: { address: string; explorer: string | null; sentinel: string; overrideDelay: number };
-      devices: { online: boolean; healthy: boolean | null; hostname: string | null; openAlerts: number; phone: boolean };
+      devices: { online: boolean; healthy: boolean | null; hostname: string | null; openAlerts: number; phone: boolean; demo?: boolean };
       scenarios: { id: string; title: string; shown: string; incident?: string }[];
       incidents: Incident[];
       exampleHack: { name: string; date: string; summary: string; to: string; data: string; operation: string };
@@ -41,23 +45,90 @@ type Status =
     };
 type Ready = Extract<Status, { ready: true }>;
 
-async function post(body: Record<string, string>) {
-  const r = await fetch("/api/multisig", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
+async function post(body: Record<string, unknown>, url = "/api/multisig") {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
   if (r.error) throw new Error(r.error);
   return r;
 }
 
+/** Runs an action. Locally the server keeps the state; in the public demo this browser does. */
+type Run = (action: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+const STORE = "sentry-public-demo-v1";
+
 export function MultisigView() {
-  const [s, setS] = useState<Status | null>(null);
+  const [raw, setRaw] = useState<Status | null>(null);
+  const [mine, setMine] = useState<{ proposals: Proposal[]; learned: LearnedIncident[] }>({ proposals: [], learned: [] });
   const refresh = useCallback(async () => {
     const r = (await fetch("/api/multisig", { cache: "no-store" }).then((x) => x.json()).catch(() => null)) as Status | null;
-    if (r) setS(r);
+    if (r) setRaw(r);
   }, []);
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 1500);
     return () => clearInterval(t);
   }, [refresh]);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE) ?? "null");
+      if (saved) setMine(saved);
+    } catch {
+      // ignore a broken saved state
+    }
+  }, []);
+  const save = (next: typeof mine) => {
+    setMine(next);
+    localStorage.setItem(STORE, JSON.stringify(next));
+  };
+
+  const isPublic = raw?.ready && raw.mode === "public";
+  const s: Status | null =
+    raw && raw.ready && isPublic
+      ? { ...raw, proposals: mine.proposals.map((p) => ({ ...p, stale: !p.execution?.ok && Number(p.tx?.nonce ?? 0) < raw.safe.nonce })), learned: mine.learned }
+      : raw;
+
+  const run: Run = async (action, args = {}) => {
+    if (!isPublic) {
+      const r = await post({ action, ...args });
+      refresh();
+      return r;
+    }
+    const api = (body: Record<string, unknown>) => post(body, "/api/public");
+    switch (action) {
+      case "propose": {
+        const r = await api({ action, ...args, learned: mine.learned.filter((i) => i.status === "approved") });
+        save({ ...mine, proposals: [r.proposal as Proposal, ...mine.proposals].slice(0, 12) });
+        return r;
+      }
+      case "execute":
+      case "override": {
+        const p = mine.proposals.find((x) => x.id === args.id);
+        const r = await api({ action, proposal: p });
+        save({
+          ...mine,
+          proposals: mine.proposals.map((x) => (x.id !== args.id ? x : action === "execute" ? { ...x, execution: r.execution as Execution } : { ...x, overrideAt: r.overrideAt as number })),
+        });
+        return r;
+      }
+      case "report-hack": {
+        const r = await api({ action, ...args });
+        save({ ...mine, learned: [r.incident as LearnedIncident, ...mine.learned] });
+        return r;
+      }
+      case "approve-hack": {
+        const i = mine.learned.find((x) => x.id === args.id);
+        const r = await api({ action, incident: i, signature: args.signature });
+        save({ ...mine, learned: mine.learned.map((x) => (x.id === args.id ? (r.incident as LearnedIncident) : x)) });
+        return r;
+      }
+      case "reject-hack": {
+        save({ ...mine, learned: mine.learned.map((x) => (x.id === args.id ? { ...x, status: "rejected" as const } : x)) });
+        return { ok: true };
+      }
+      default:
+        throw new Error("Unknown action");
+    }
+  };
 
   if (!s) return <Shell><p className="text-muted">Loading…</p></Shell>;
   if (!s.ready)
@@ -76,12 +147,12 @@ export function MultisigView() {
     <Shell>
       <Hero s={s} />
       <div className="mt-8 grid gap-6 lg:grid-cols-[340px_1fr]">
-        <TryIt s={s} onDone={refresh} />
-        <Decisions s={s} onDone={refresh} />
+        <TryIt s={s} run={run} />
+        <Decisions s={s} run={run} />
       </div>
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <HackDatabase s={s} />
-        <LearnHack s={s} onDone={refresh} />
+        <LearnHack s={s} run={run} />
       </div>
     </Shell>
   );
@@ -92,7 +163,7 @@ export function MultisigView() {
 function Hero({ s }: { s: Ready }) {
   const d = s.devices;
   const refused = s.proposals.filter((p) => p.verdict?.verdict === "block").length;
-  const laptop = !d.online ? "agent offline" : d.healthy ? "healthy" : `${d.openAlerts} alert${d.openAlerts === 1 ? "" : "s"}`;
+  const laptop = d.demo ? "runs on the signer's own Mac" : !d.online ? "agent offline" : d.healthy ? "healthy" : `${d.openAlerts} alert${d.openAlerts === 1 ? "" : "s"}`;
   return (
     <section className="max-w-2xl pt-6">
       <a
@@ -113,7 +184,7 @@ function Hero({ s }: { s: Ready }) {
       </p>
       <div className="mt-5 flex flex-wrap gap-2 text-sm">
         <Link href="/laptop" className={`rounded-lg border px-3 py-1.5 ${d.online && !d.healthy ? "caution-edge border-bnb text-bnb" : "border-line bg-ink/50 text-muted hover:text-text"}`}>
-          Signer laptops: <b className={d.online && d.healthy ? "text-text" : "text-bnb"}>{laptop}</b>
+          Signer laptops: <b className={d.demo || (d.online && d.healthy) ? "text-text" : "text-bnb"}>{laptop}</b>
         </Link>
         <span className="rounded-lg border border-line bg-ink/50 px-3 py-1.5 text-muted">
           Attacks refused: <b className="text-text">{refused}</b>
@@ -125,7 +196,7 @@ function Hero({ s }: { s: Ready }) {
 
 // ------------------------------------------------------------------ try it
 
-function TryIt({ s, onDone }: { s: Ready; onDone: () => void }) {
+function TryIt({ s, run }: { s: Ready; run: Run }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const incident = (id?: string) => s.incidents.find((i) => i.id === id);
@@ -133,8 +204,7 @@ function TryIt({ s, onDone }: { s: Ready; onDone: () => void }) {
     setBusy(id);
     setErr(null);
     try {
-      await post({ action: "propose", scenario: id });
-      onDone();
+      await run("propose", { scenario: id });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -178,7 +248,7 @@ function TryIt({ s, onDone }: { s: Ready; onDone: () => void }) {
 
 // ------------------------------------------------------------------ decisions
 
-function Decisions({ s, onDone }: { s: Ready; onDone: () => void }) {
+function Decisions({ s, run }: { s: Ready; run: Run }) {
   return (
     <section>
       <h2 className="mb-3 font-semibold">Sentry&apos;s decisions</h2>
@@ -187,7 +257,7 @@ function Decisions({ s, onDone }: { s: Ready; onDone: () => void }) {
       ) : (
         <ul className="space-y-3">
           {s.proposals.map((p) => (
-            <DecisionCard key={p.id} p={p} s={s} onDone={onDone} />
+            <DecisionCard key={p.id} p={p} s={s} run={run} />
           ))}
         </ul>
       )}
@@ -195,7 +265,7 @@ function Decisions({ s, onDone }: { s: Ready; onDone: () => void }) {
   );
 }
 
-function DecisionCard({ p, s, onDone }: { p: Proposal; s: Ready; onDone: () => void }) {
+function DecisionCard({ p, s, run }: { p: Proposal; s: Ready; run: Run }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const v = p.verdict;
@@ -209,9 +279,8 @@ function DecisionCard({ p, s, onDone }: { p: Proposal; s: Ready; onDone: () => v
     setBusy(action);
     setMsg(null);
     try {
-      await post({ action, id: p.id });
+      await run(action, { id: p.id });
       if (action === "override") setMsg("Override requested on-chain. It only works after the public delay.");
-      onDone();
     } catch (e) {
       setMsg(friendlyError(e));
     }
@@ -358,7 +427,7 @@ function HackDatabase({ s }: { s: Ready }) {
 
 // ------------------------------------------------------------------ learn a new hack (collapsed)
 
-function LearnHack({ s, onDone }: { s: Ready; onDone: () => void }) {
+function LearnHack({ s, run }: { s: Ready; run: Run }) {
   const [form, setForm] = useState(s.exampleHack);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -370,9 +439,8 @@ function LearnHack({ s, onDone }: { s: Ready; onDone: () => void }) {
     setBusy("report");
     setMsg(null);
     try {
-      const r = await post({ action: "report-hack", ...form });
+      const r = await run("report-hack", { ...form });
       setMsg(r.approvable ? "Draft passed its automatic test. The owner can approve it below." : "Draft failed its automatic test, so it can't be approved.");
-      onDone();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     }
@@ -385,9 +453,8 @@ function LearnHack({ s, onDone }: { s: Ready; onDone: () => void }) {
       const account = owner ?? (await connectOwner());
       setOwner(account);
       const signature = await signApproval(account, patternApprovalMessage(i, s.guard.address));
-      await post({ action: "approve-hack", id: i.id, signature });
+      await run("approve-hack", { id: i.id, signature });
       setMsg("Approved with your signature. Sentry uses it from the next transaction.");
-      onDone();
     } catch (e) {
       setMsg(friendlyError(e));
     }
@@ -431,8 +498,7 @@ function LearnHack({ s, onDone }: { s: Ready; onDone: () => void }) {
               <button
                 disabled={!!busy}
                 onClick={async () => {
-                  await post({ action: "reject-hack", id: i.id });
-                  onDone();
+                  await run("reject-hack", { id: i.id });
                 }}
                 className="rounded border border-line px-2 py-1 text-muted"
               >

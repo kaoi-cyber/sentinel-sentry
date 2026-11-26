@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Finding } from "@/lib/sentry/rules";
 import { loadServerEnv, stateDir } from "@/lib/server/status";
+import { isPublicDemo, publicStatus } from "@/lib/multisig/publicDemo";
 
 /** Health of the signer laptop(s), from the Sentry agent running on them. */
 function signerDevices() {
@@ -49,6 +50,7 @@ function signerDevices() {
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  if (isPublicDemo()) return NextResponse.json(await publicStatus(), { headers: { "Cache-Control": "no-store" } });
   loadServerEnv();
   const ms = loadMultisig();
   const treasury = loadDeployment();
@@ -94,6 +96,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  if (isPublicDemo()) return NextResponse.json({ error: "Use /api/public in the public demo" }, { status: 403 });
   loadServerEnv();
   const ms = loadMultisig();
   const treasury = loadDeployment();

@@ -11,6 +11,7 @@ const CACHE = path.join(process.cwd(), ".voice-cache");
 let fallbackVoice: string | null = null;
 
 export async function POST(req: Request) {
+  if (process.env.PUBLIC_DEMO === "1") return NextResponse.json({ error: "Laptop features run on the signer's own machine, not in the public demo." }, { status: 403 });
   loadServerEnv();
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return NextResponse.json({ error: "no key" }, { status: 503 });

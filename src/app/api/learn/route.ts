@@ -19,6 +19,7 @@ function findFinding(id: string): Finding | null {
 }
 
 export async function POST(req: Request) {
+  if (process.env.PUBLIC_DEMO === "1") return NextResponse.json({ error: "Laptop features run on the signer's own machine, not in the public demo." }, { status: 403 });
   loadServerEnv();
   const body = (await req.json().catch(() => null)) as { action?: string; findingId?: string; ruleId?: string; signature?: string } | null;
   const store = readStore();

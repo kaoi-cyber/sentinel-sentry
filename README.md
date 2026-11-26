@@ -125,6 +125,22 @@ npm run setup -- --owner 0xYOUR_WALLET_ADDRESS   # creates throwaway testnet wal
 
 Optional: put an `ELEVENLABS_API_KEY` in `.env.local` for ElevenLabs voice alerts. The browser voice is used otherwise.
 
+### Public demo (hosted, e.g. Vercel)
+
+With `PUBLIC_DEMO=1`, the website itself plays the co-signer:
+- It uses the same rules, the same Safe and the same `SentrySafeGuard` on BNB testnet, and records each decision on-chain inside the request.
+- Nothing is stored on the server: each visitor's decisions live in their own browser.
+- Learned hack patterns only count with the owner's signature, which the server verifies.
+- Laptop features (the agent, withdrawals, "Mark reviewed") are switched off, because they run on the signer's own machine.
+- Actions that spend test BNB are rate-limited per visitor.
+
+Environment variables on the host:
+- `PUBLIC_DEMO=1`
+- `REPORTER_KEY` (Sentry's testnet key)
+- `SAFE_OWNER_KEYS` (the three testnet signer keys)
+
+The deployed addresses come from `deployments/bscTestnet*.json`.
+
 ### Phone alerts (Telegram)
 
 The laptop may be the compromised device, so alerts also go to your phone:

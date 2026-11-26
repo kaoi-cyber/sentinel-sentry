@@ -8,6 +8,7 @@ import { loadServerEnv } from "@/lib/server/status";
 const ALLOWED = new Set(["0.001", "0.005", "0.02"]);
 
 export async function POST(req: Request) {
+  if (process.env.PUBLIC_DEMO === "1") return NextResponse.json({ error: "Laptop features run on the signer's own machine, not in the public demo." }, { status: 403 });
   loadServerEnv();
   const deployment = loadDeployment();
   if (!deployment) return NextResponse.json({ error: "Guard not deployed yet" }, { status: 503 });

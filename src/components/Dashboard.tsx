@@ -86,6 +86,27 @@ export function Dashboard() {
   }, [status, voiceOn]);
 
   if (!status) return <Shell><p className="text-muted">Loading…</p></Shell>;
+  if ("publicDemo" in status && status.publicDemo)
+    return (
+      <Shell>
+        <section className="max-w-2xl pt-6">
+          <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">
+            Signer laptops <span className="text-bnb">tell Sentry when they&apos;re compromised.</span>
+          </h1>
+          <p className="mt-3 text-muted">
+            An agent on each signer&apos;s laptop watches a bait wallet, startup items, wallet addresses in the clipboard, unsigned programs and new browser
+            extensions. While a laptop looks unhealthy, Sentry refuses to co-sign and a hot-wallet guard freezes on-chain.
+          </p>
+          <div className="card mt-6 p-5 text-sm">
+            <b>This part runs on the signer&apos;s own Mac</b>, so it isn&apos;t available on this public website. See it in the demo video, or run it locally from
+            the GitHub repo (<code className="font-mono">npm run agent</code>).
+            <p className="mt-2 text-muted">
+              On the co-signer page, try <b className="text-text">Normal-looking payment from a compromised laptop</b> to see how laptop health changes Sentry&apos;s decision.
+            </p>
+          </div>
+        </section>
+      </Shell>
+    );
   if (!status.ready)
     return (
       <Shell>
