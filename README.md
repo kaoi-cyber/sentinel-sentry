@@ -9,6 +9,17 @@ Sentry joins your Safe multisig as a participant with a **veto that is enforced 
 
 Built on BNB Chain at BNB Bangkok 2026 (Developer Track, on-chain AI agents), as the follow-up to Sentinel Voice.
 
+## For judges: test Sentry in 1 minute
+
+No wallet, test BNB or install needed. Open the public demo link (see the submission), then:
+
+1. **Click a transaction.** Start with *Normal payment to a contact*, then any attack replay (Bybit-style, WazirX-style, Radiant-style, drainer, address poisoning, compromised laptop). Two of three signers approve what their screen shows.
+2. **Read Sentry's decision.** Each card shows what the signers saw vs. what the raw transaction really does, the rule that fired, the real incident it matches, and similar incidents from the live hack feed.
+3. **Click "Execute on the Safe".** The normal payment executes on BNB testnet; attacks are refused **on-chain** by the guard. Every step links to BscScan.
+4. **Test your own transaction.** Paste any target, amount, calldata and operation, or pick an example (*Send to a stranger*, *Unlimited approval*, *Hidden delegatecall*, *Ownership transfer*, *Screen ≠ signature*). This is **check-only**: nothing is signed or sent.
+
+On-chain proof (BNB Smart Chain testnet): the [Safe](https://testnet.bscscan.com/address/0xcbd202DDD1aBF0A4C2066B277232b4e9bF193d11) and its [Sentry guard](https://testnet.bscscan.com/address/0x8a13a97e89663b694568fa99151884fc35bfac6d).
+
 ## Why
 
 The biggest crypto losses of recent years didn't come from broken cryptography. They came from **trusted people approving what their compromised devices showed them**:

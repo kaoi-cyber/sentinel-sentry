@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ExternalLink, KeyRound, ShieldAlert, ShieldCheck } from "lucide-react";
+import { encodeFunctionData, maxUint256, parseAbi } from "viem";
 import type { CheckResult } from "@/lib/multisig/check";
 import type { Incident } from "@/lib/multisig/incidents";
 import type { LearnedIncident } from "@/lib/multisig/learnedPatterns";
@@ -49,6 +50,7 @@ type Status =
       incidents: Incident[];
       exampleHack: { name: string; date: string; summary: string; to: string; data: string; operation: string };
       feed?: FeedSummary;
+      contacts?: string[];
       learned: LearnedIncident[];
       chainNow: number;
       proposals: Proposal[];
@@ -156,10 +158,12 @@ export function MultisigView() {
   return (
     <Shell>
       <Hero s={s} />
+      <JudgeGuide />
       <div className="mt-8 grid gap-6 lg:grid-cols-[340px_1fr]">
         <TryIt s={s} run={run} />
         <Decisions s={s} run={run} />
       </div>
+      <TestYourOwn s={s} learned={s.learned} />
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <HackDatabase s={s} />
         <LearnHack s={s} run={run} />
@@ -405,6 +409,189 @@ function DecisionCard({ p, s, run }: { p: Proposal; s: Ready; run: Run }) {
         {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
       </div>
     </li>
+  );
+}
+
+// ------------------------------------------------------------------ judge guide
+
+function JudgeGuide() {
+  const steps = [
+    ["Click a transaction", "Start with “Normal payment”, then any attack replay. Two of three signers approve what their screen shows."],
+    ["Read Sentry's decision", "What the signers saw vs. what the raw transaction really does, the rule that fired, and similar real hacks."],
+    ["Execute on the Safe", "The normal payment executes on BNB testnet; attacks are refused on-chain by the guard. Every step has a BscScan link."],
+    ["Test your own", "Paste any transaction below, or pick an example. Check-only: nothing is signed or sent."],
+  ];
+  return (
+    <section className="card mt-6 p-4">
+      <div className="text-xs font-semibold uppercase tracking-wide text-bnb">For judges · test Sentry in 1 minute · no wallet needed</div>
+      <ol className="mt-3 grid gap-3 text-sm md:grid-cols-4">
+        {steps.map(([t, d], i) => (
+          <li key={t} className="flex gap-2.5">
+            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-bnb text-xs font-bold text-ink">{i + 1}</span>
+            <span>
+              <b>{t}</b>
+              <span className="block text-xs text-muted">{d}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ test your own transaction (check-only)
+
+type CustomResult = CheckResult & { similar: Similar[] };
+const DEMO_ABI = parseAbi(["function approve(address spender, uint256 amount)", "function transferOwnership(address newOwner)"]);
+const STRANGER = "0x1234567890123456789012345678901234567890";
+const ATTACKER = "0x00000000000000000000000000000000000bad01";
+const TOKEN = "0x0000000000000000000000000000000000070ce1";
+
+function TestYourOwn({ s, learned }: { s: Ready; learned: LearnedIncident[] }) {
+  const contact = s.contacts?.[0] ?? STRANGER;
+  const blank = { to: "", amount: "", data: "", operation: "call", shownTo: "", shownAmount: "", shownData: "" };
+  const [f, setF] = useState(blank);
+  const [showScreen, setShowScreen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [r, setR] = useState<CustomResult | null>(null);
+
+  const examples: { label: string; set: Partial<typeof blank>; screen?: boolean }[] = [
+    { label: "Pay a known contact", set: { to: contact, amount: "0.002" } },
+    { label: "Send to a stranger", set: { to: STRANGER, amount: "0.002" } },
+    { label: "Unlimited approval", set: { to: TOKEN, data: encodeFunctionData({ abi: DEMO_ABI, functionName: "approve", args: [ATTACKER, maxUint256] }) } },
+    { label: "Hidden delegatecall", set: { to: ATTACKER, operation: "delegatecall" } },
+    { label: "Ownership transfer", set: { to: "0x00000000000000000000000000000000000c0de5", data: encodeFunctionData({ abi: DEMO_ABI, functionName: "transferOwnership", args: [ATTACKER] }) } },
+    { label: "Screen ≠ signature", set: { to: contact, amount: "0.009", shownTo: contact, shownAmount: "0.0009" }, screen: true },
+  ];
+
+  const check = async () => {
+    setBusy(true);
+    setErr(null);
+    setR(null);
+    try {
+      const body = { action: "check-custom", ...f, ...(showScreen ? {} : { shownTo: "", shownAmount: "", shownData: "" }) };
+      const res = s.mode === "public" ? await post({ ...body, learned: learned.filter((i) => i.status === "approved") }, "/api/public") : await post(body);
+      setR(res.result as CustomResult);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  const input = "mt-0.5 w-full rounded-lg border border-line bg-ink px-2.5 py-1.5 font-mono text-xs text-text outline-none focus:border-bnb";
+  const blocked = r?.verdict === "block";
+  const names = [...new Set(r?.findings.flatMap((x) => x.incidents) ?? [])].map((id) => s.incidents.find((i) => i.id === id)?.name ?? s.learned.find((i) => i.id === id)?.name ?? id);
+
+  return (
+    <section className="card mt-6 p-5">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h2 className="font-semibold">Test your own transaction</h2>
+        <span className="text-xs text-muted">Same rules as the co-signer · check-only, nothing is signed or sent</span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {examples.map((e) => (
+          <button
+            key={e.label}
+            onClick={() => {
+              setF({ ...blank, ...e.set });
+              setShowScreen(!!e.screen);
+              setR(null);
+              setErr(null);
+            }}
+            className="rounded-full border border-line px-3 py-1 text-xs text-muted hover:border-bnb hover:text-text"
+          >
+            {e.label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-4 grid gap-6 lg:grid-cols-2">
+        <div className="space-y-2 text-xs">
+          <label className="block">
+            <span className="text-muted">Target address</span>
+            <input value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} placeholder="0x…" className={input} />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-muted">Amount (tBNB)</span>
+              <input value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="0" className={input} />
+            </label>
+            <label className="block">
+              <span className="text-muted">Operation</span>
+              <select value={f.operation} onChange={(e) => setF({ ...f, operation: e.target.value })} className={input}>
+                <option value="call">call</option>
+                <option value="delegatecall">delegatecall</option>
+              </select>
+            </label>
+          </div>
+          <label className="block">
+            <span className="text-muted">Calldata (optional hex)</span>
+            <input value={f.data} onChange={(e) => setF({ ...f, data: e.target.value })} placeholder="0x" className={input} />
+          </label>
+          <label className="flex items-center gap-2 pt-1 text-muted">
+            <input type="checkbox" checked={showScreen} onChange={(e) => setShowScreen(e.target.checked)} className="accent-[#f0b90b]" />
+            The signer&apos;s screen showed something different
+          </label>
+          {showScreen && (
+            <div className="grid grid-cols-2 gap-2 rounded-lg border border-line/70 p-2">
+              <label className="col-span-2 block">
+                <span className="text-muted">Shown target</span>
+                <input value={f.shownTo} onChange={(e) => setF({ ...f, shownTo: e.target.value })} placeholder="0x…" className={input} />
+              </label>
+              <label className="block">
+                <span className="text-muted">Shown amount</span>
+                <input value={f.shownAmount} onChange={(e) => setF({ ...f, shownAmount: e.target.value })} placeholder="0" className={input} />
+              </label>
+              <label className="block">
+                <span className="text-muted">Shown calldata</span>
+                <input value={f.shownData} onChange={(e) => setF({ ...f, shownData: e.target.value })} placeholder="0x" className={input} />
+              </label>
+            </div>
+          )}
+          <button disabled={busy || !f.to} onClick={check} className="mt-1 w-full rounded-lg bg-bnb px-3 py-2 text-sm font-semibold text-ink hover:bg-bnb-2 disabled:opacity-40">
+            {busy ? "Sentry is checking…" : "Ask Sentry"}
+          </button>
+          {err && <p className="text-bnb">{err}</p>}
+        </div>
+
+        <div className={`rounded-xl border p-4 text-sm ${!r ? "border-dashed border-line text-muted" : blocked ? "caution-edge frozen-glow border-bnb pt-5" : "border-line"}`}>
+          {!r ? (
+            <p className="text-xs">Pick an example or type a transaction, then ask Sentry. The verdict appears here.</p>
+          ) : (
+            <>
+              {blocked ? (
+                <span className="badge bg-bnb text-ink">
+                  <ShieldAlert size={12} /> Sentry would refuse
+                </span>
+              ) : (
+                <span className="badge bg-text text-ink">
+                  <ShieldCheck size={12} /> Sentry would co-sign
+                </span>
+              )}
+              <code className="mt-2 block break-all font-mono text-[11px] text-text">{r.summary}</code>
+              {r.findings.length === 0 ? (
+                <p className="mt-2 text-xs text-muted">Within policy: known recipient, within the limit, no risky operation.</p>
+              ) : (
+                <ul className="mt-2 space-y-1.5 text-xs">
+                  {r.findings.map((x) => (
+                    <li key={x.rule}>
+                      <b className={x.severity === "critical" ? "text-bnb" : ""}>{x.title}</b>
+                      <span className="block text-muted">{x.explanation}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {names.length > 0 && <p className="mt-2 text-xs text-bnb">Same pattern as: {names.join(", ")}</p>}
+              {r.similar.length > 0 && (
+                <p className="mt-1 text-xs text-muted">
+                  Similar real incidents: {r.similar.map((h) => `${h.name} (${h.date})`).join(" · ")}
+                </p>
+              )}
+              <p className="mt-3 text-[11px] text-muted">Check-only. In the real flow, the Safe&apos;s guard enforces this decision on-chain.</p>
+            </>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 

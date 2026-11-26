@@ -29,6 +29,7 @@ import type { Finding } from "@/lib/sentry/rules";
 import { loadServerEnv, stateDir } from "@/lib/server/status";
 import { isPublicDemo, publicStatus } from "@/lib/multisig/publicDemo";
 import { feedSummary, getFeed, similarHacks } from "@/lib/hacks/feed";
+import { checkCustom } from "@/lib/multisig/customCheck";
 
 /** Health of the signer laptop(s), from the Sentry agent running on them. */
 function signerDevices() {
@@ -113,6 +114,13 @@ export async function POST(req: Request) {
 
   try {
     switch (body.action) {
+      case "check-custom": {
+        // Check-only: nothing is proposed, signed or sent.
+        const { patterns } = await activePatterns(dir, ms.guard, treasury.owner);
+        const devices = signerDevices();
+        const result = await checkCustom(ms, body, { deviceHealthy: devices.healthy !== false, patterns });
+        return NextResponse.json({ ok: true, result });
+      }
       case "propose": {
         const s = SCENARIOS.find((x) => x.id === body.scenario);
         if (!s) return NextResponse.json({ error: "Unknown scenario" }, { status: 400 });

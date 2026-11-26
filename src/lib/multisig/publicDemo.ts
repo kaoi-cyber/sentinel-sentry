@@ -41,6 +41,7 @@ export async function publicStatus() {
     scenarios: SCENARIOS.map((s) => ({ id: s.id, title: s.title, shown: s.shown, incident: s.incident })),
     incidents: INCIDENTS,
     exampleHack: EXAMPLE_NEW_HACK,
+    contacts: ms.contacts,
     feed: feedSummary(await getFeed()),
     learned: [] as LearnedIncident[],
     chainNow: Number(block.timestamp),
@@ -50,8 +51,8 @@ export async function publicStatus() {
 
 // Simple per-instance rate limit so the public link can't drain the demo's test BNB.
 const hits = new Map<string, number[]>();
-export function rateLimited(req: Request, max = 12, windowMs = 10 * 60_000): boolean {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
+export function rateLimited(req: Request, max = 12, windowMs = 10 * 60_000, bucket = "spend"): boolean {
+  const ip = `${bucket}:${req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local"}`;
   const now = Date.now();
   const recent = (hits.get(ip) ?? []).filter((t) => now - t < windowMs);
   if (recent.length >= max) return true;

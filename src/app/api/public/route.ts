@@ -12,6 +12,7 @@ import { fromJson, safeTxHash, simpleTx, toJson, type SafeTxJson } from "@/lib/m
 import { executeSafeTx, loadMultisig, ownerAccounts, SAFE_ABI, SAFE_GUARD_ABI, signSafeTx } from "@/lib/multisig/server";
 import { walletFor } from "@/lib/chain/config";
 import { getFeed, similarHacks } from "@/lib/hacks/feed";
+import { checkCustom } from "@/lib/multisig/customCheck";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -38,8 +39,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Demo limit reached for now. Try again in a few minutes." }, { status: 429 });
   }
 
+  if (action === "check-custom" && rateLimited(req, 60, 10 * 60_000, "check")) {
+    return NextResponse.json({ error: "Too many checks for now. Try again in a few minutes." }, { status: 429 });
+  }
+
   try {
     switch (action) {
+      case "check-custom": {
+        // Check-only: nothing is proposed, signed or sent, so it costs no test BNB.
+        const patterns = await verifiedPatterns(body.learned as LearnedIncident[] | undefined, ms.guard, treasury.owner);
+        const result = await checkCustom(ms, body as Record<string, string>, { deviceHealthy: true, patterns });
+        return NextResponse.json({ ok: true, result });
+      }
       case "propose": {
         const s = SCENARIOS.find((x) => x.id === body.scenario);
         if (!s) return NextResponse.json({ error: "Unknown scenario" }, { status: 400 });
