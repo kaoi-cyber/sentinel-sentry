@@ -1,22 +1,68 @@
 # Sentinel Sentry
 
-**One laptop can't move the money alone.**
+**The AI co-signer for your multisig. Three hacked laptops can't move the money.**
 
-A security agent for crypto teams on BNB Chain. It watches a work laptop for signs of compromise, plants an **on-chain tripwire**, and **freezes a treasury guard contract** the moment something looks wrong. A second device (the owner's phone wallet) is the only thing that can approve big payments or unfreeze.
+Sentry joins your Safe multisig as a participant with a **veto that is enforced on-chain**. When the human signers approve a transaction, Sentry:
+- decodes the **raw transaction** itself instead of trusting their screens;
+- checks it against your rules, the health of the signers' laptops, and a database of real hacks;
+- leaves the final call to the Safe's guard contract, which **refuses anything Sentry hasn't approved**.
 
-Built at BNB Bangkok 2026 (Developer Track, on-chain AI agents) as the follow-up to Sentinel Voice.
+Built on BNB Chain at BNB Bangkok 2026 (Developer Track, on-chain AI agents), as the follow-up to Sentinel Voice.
 
 ## Why
 
-In October 2026, Binance lost about $6.3B in a hot-wallet breach. Public reporting traces it to malware on a single engineer's laptop that stayed hidden for months and submitted withdrawals through internal systems. Binance said no private key leaked. The weak point was software that was *allowed to ask*.
+The biggest crypto losses of recent years didn't come from broken cryptography. They came from **trusted people approving what their compromised devices showed them**:
 
-Sentry targets that gap:
+| Incident | What happened | Sentry rule that catches the pattern |
+| --- | --- | --- |
+| **Bybit** (Feb 2025, ≈$1.5B) | Signers saw a routine transfer but signed a hidden delegatecall that replaced the wallet's logic | `MS_DELEGATECALL`, also refused by the guard contract itself |
+| **WazirX** (Jul 2024, ≈$230M) | The payload signed was not the one shown | `MS_HASH_MISMATCH` + `MS_SAFE_ADMIN` |
+| **Radiant** (Oct 2024, ≈$50M) | Malware on several signers' devices turned the signatures into an ownership transfer | `MS_HASH_MISMATCH` + `MS_OWNERSHIP_TRANSFER` |
+| **Exchange hot wallet** (Oct 2026, ≈$6.3B reported) | Public reporting traces it to malware on one engineer's laptop that submitted routine-looking withdrawals | `MS_DEVICE_UNHEALTHY` (signer laptop health) |
 
-- **A laptop alone can't move money.** Withdrawals go through `SentryGuard`, which needs a fresh *healthy* report about the laptop. Big amounts wait for a second device.
-- **Stolen secrets announce themselves.** A bait "hot wallet backup" sits on the laptop. No honest person or program touches it, so the moment it's used on-chain, Sentry knows the laptop's files were read and freezes the guard.
-- **Proof on-chain.** Every health report hash, freeze, payment and refusal is an event on BNB Chain.
+In every case more humans approving didn't help, because each human trusted their own screen. Sentry is the participant whose screen can't be faked: it reads the transaction from its raw bytes.
 
 ## How it works
+
+```
+ Signer laptops (2 of 3 sign)            Sentry agent                     BNB Chain
+┌───────────────────────────┐   proposal  ┌──────────────────────────┐   ┌────────────────────────────┐
+│ "Send 0.002 tBNB" on screen├────────────▶ decode raw tx + own hash │   │ Safe v1.4.1 (2-of-3)       │
+│ (screen may be lying)     │             │ rules + hack database    │   │   └ guard: SentrySafeGuard │
+└─────────────┬─────────────┘             │ signer-laptop health     │   │      • no delegatecall to  │
+              │ device health             │ learned hack patterns    │   │        unknown code, ever  │
+┌─────────────▼─────────────┐             └────────────┬─────────────┘   │      • needs Sentry's      │
+│ Sentry agent on each      │  approveTx / flagTx      └──────────────────▶        approval of the     │
+│ laptop: tripwire wallet,  │                                             │        exact tx hash       │
+│ startup items, clipboard… │      owners: override only after a public delay ─▶ (humans keep final say)│
+└───────────────────────────┘                                             └────────────────────────────┘
+```
+
+- **`SentrySafeGuard`** is attached to a real Safe (official **Safe v1.4.1** contracts, unmodified) with `setGuard`. Before any Safe transaction executes:
+  1. **delegatecall to unknown code is refused**, with no exceptions. This is the Bybit pattern.
+  2. the exact Safe transaction hash must be **approved by the Sentry agent**. Sentry recomputes that hash from the raw fields, so a swapped payload (WazirX, Radiant) is caught.
+- **Humans keep the final say, never silently.** If Sentry is wrong or offline, any Safe owner can request an override. It only works after a **public delay**, and the delegatecall rule can never be overridden.
+- **The co-signer check** (`src/lib/multisig/check.ts`) covers:
+  - hash mismatch, delegatecall, Safe owner/threshold/module/guard changes;
+  - `transferOwnership`/upgrades, unlimited approvals, `setApprovalForAll`;
+  - look-alike and unknown recipients, per-payment limits;
+  - **signer-laptop health**.
+
+  Every finding cites the incident it comes from.
+- **The hack database** (`src/lib/multisig/incidents.ts`) has 6 real incidents mapped to rules, plus a simplified replay of each pattern against the test Safe.
+- **Learning new hacks, with a human gate:**
+  1. A reported hack becomes a draft pattern (its function selector or target).
+  2. The pattern is **tested automatically**: it must catch the hack, with 0 false alarms on a set of normal transactions.
+  3. It needs the **owner's signature** before it's used. A forged approval is refused and flagged.
+
+  Sentry never rewrites its own rules alone, so fake hack reports can't switch protection off. The demo shows a copycat attack passing *before* learning and refused *after*.
+- **Why rules decide and not an AI model:** an AI that can be fooled by a crafted transaction shouldn't hold a veto over a treasury. Sentry's decisions are deterministic and explainable. Its intelligence is in decoding, cross-checking device health, and learning new attack patterns under human control.
+
+The three Safe signers in the demo are throwaway testnet keys standing in for three team members' laptops.
+
+## Signer laptops: device health (`/laptop`)
+
+A routine-looking transaction from a compromised laptop is how the exchange hot-wallet breach worked. So a Sentry agent also runs **on each signer's laptop**, and its health report feeds every co-signing decision. The same agent also protects a simple hot-wallet treasury (`SentryGuard`) that freezes when the laptop looks compromised:
 
 ```
  Work laptop                                   BNB Chain (testnet)
@@ -32,6 +78,9 @@ Sentry targets that gap:
                                                              │ approve / unfreeze
                                                Owner's second device (phone wallet)
 ```
+
+- **Stolen secrets announce themselves.** A bait "hot wallet backup" sits on the laptop. No honest person or program touches it, so the moment it's used on-chain, Sentry knows the laptop's files were read.
+- **Proof on-chain.** Every health report hash, freeze, payment and refusal is an event on BNB Chain.
 
 Detection is **fixed rules** (`src/lib/sentry/rules.ts`). The wording only explains a finding; it never decides one.
 
@@ -61,17 +110,18 @@ Sentry **never** collects keystrokes, screenshots, browsing, messages or file co
 
 ## Run it
 
-Needs macOS, Node 20+, and a browser wallet (MetaMask etc.) on BSC testnet as the owner's "second device".
+Needs macOS, Node 20+, and a browser wallet extension (MetaMask, Binance Web3 Wallet, Trust Wallet, Rabby…) on BSC testnet. This wallet is the owner's "second device": it is the only thing that can unfreeze, approve held payments, or approve new rules and hack patterns.
 
 ```bash
 npm install
-npm run setup -- --owner 0xYOUR_WALLET_ADDRESS   # creates 3 throwaway testnet wallets + the bait file
+npm run setup -- --owner 0xYOUR_WALLET_ADDRESS   # creates throwaway testnet wallets + the bait file
 ```
 
 1. Send ~0.1 test BNB from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet) to the **reporter** address that setup prints.
-2. Deploy: `npm run deploy`. It deploys `SentryGuard` with 0.05 tBNB and hands gas money to the laptop and bait wallets.
-3. Start the agent and keep it running: `npm run agent`
-4. Start the dashboard in another terminal (`npm run dev`) and open http://localhost:3000.
+2. `npm run deploy` deploys the laptop treasury guard (`SentryGuard`).
+3. `npm run deploy:multisig` deploys the official Safe v1.4.1 contracts, a 2-of-3 Safe and `SentrySafeGuard`, and attaches the guard.
+4. Start the agent and keep it running: `npm run agent`. It watches the laptop **and** co-signs Safe transactions.
+5. Start the dashboard in another terminal (`npm run dev`) and open http://localhost:3000.
 
 Optional: put an `ELEVENLABS_API_KEY` in `.env.local` for ElevenLabs voice alerts. The browser voice is used otherwise.
 
@@ -88,12 +138,17 @@ Each alert arrives on your phone, followed by "Treasury guard FROZEN N s after d
 
 ### Demo (3 minutes)
 
-1. Turn **Voice alerts on**. The laptop is *Healthy* and the guard is *Open*. Click **Pay 0.005 tBNB**: it's sent. Click **Pay 0.02 tBNB**: it's held for the second device.
-2. Run the harmless attack: `npm run demo:attack`. It writes a disabled startup item, swaps a copied address for a look-alike, then uses the bait key to move 0.0005 test BNB.
-3. Sentry speaks each alert, sends it to your phone, and **freezes** the guard on-chain. Each alert shows how fast it happened ("Spotted 2.0 s after the change · Guard frozen on-chain 1.8 s after detection").
-4. Click **Pay 0.005 tBNB** again: **blocked on-chain**, visible on BscScan.
-5. Clean up with `npm run demo:cleanup`, click **Mark reviewed**, then **Unfreeze guard** from the owner wallet.
-6. *(Learning loop, optional)* Run `npm run demo:attack -- --step persistence`, click **That was me: teach Sentry**, then **Owner approves** and sign. The alert clears and a healthy report goes on-chain. The same item no longer freezes the guard.
+1. **Co-signer (home page).** Click **Normal payment to a known contact**: Sentry co-signs, then **Execute on the Safe** succeeds.
+2. Click **Bybit-style: hidden delegatecall**. The signers' screen said "routine transfer", but Sentry decodes a DELEGATECALL, refuses, and cites Bybit. **Execute** is refused on-chain by the guard, and no override is possible.
+3. Click **WazirX-style** and **Radiant-style**: Sentry's own hash doesn't match what the signers saw, so both are refused.
+4. **Learning a new hack.** **Copycat** passes at first. Fill **Report hack** (prefilled with a fictional example): the draft pattern passes its automatic test, and the owner signs it in the wallet. Send **Copycat** again: refused, citing the new incident.
+5. **Device health.** Run `npm run demo:attack -- --step persistence`. On **Signer laptops** the agent raises an alert and freezes the hot-wallet guard. Back on the co-signer page, **Normal-looking payment from a compromised laptop** is refused. Clean up with `npm run demo:cleanup`, **Mark reviewed**, and **Unfreeze guard** from the owner wallet.
+
+Extra demos on the **Signer laptops** page:
+- the full harmless attack (`npm run demo:attack`: startup item, clipboard swap, tripwire);
+- voice and phone alerts;
+- the time-to-freeze badges;
+- the "That was me: teach Sentry" learning loop.
 
 ### Tests
 
@@ -104,6 +159,7 @@ npx ganache@7.9.2 --port 8547 --chain.chainId 1337 --wallet.deterministic
 npm run check:contract         # 22 example-based contract checks
 npm run check:properties       # property-based: hundreds of random actions, 9 rules that must always hold
 npm run check:mutants          # plants 4 deliberate bugs; the property tests must catch every one
+npm run check:multisig         # 28 checks: every hack replay blocked + cited, normal payment co-signed, learning loop
 ```
 
 **Property-based tests** fire random sequences of payments, reports, freezes, approvals and time jumps, from random callers. After every step they check that:
@@ -122,6 +178,8 @@ To rehearse the whole flow on the local chain, prefix the commands with `SENTRY_
 ## Honest limits (and the roadmap)
 
 - **The agent runs on the laptop it protects.** Malware with full control could try to fake healthy reports. A production version signs reports with a hardware-protected key (Secure Enclave / TPM) and pairs them with a server-side check. The tripwire still works even then, because it's observed on-chain, not on the laptop.
-- **It's a hackathon prototype.** It's macOS-only and has five checks. It complements endpoint security; it doesn't replace it.
+- **The laptop agent is a hackathon prototype.** It's macOS-only and has five checks. It complements endpoint security; it doesn't replace it.
 - Next steps: Windows/Linux agents, signed reports, Telegram/Slack alerts, guard support for BEP-20 tokens and multiple laptops, and EIP-7702 delegation monitoring.
-- Not affiliated with Binance. Built on BNB Chain for exchanges, wallets, teams and AI agents.
+- **Multisig:** tested end to end on a local chain against the real Safe contracts. Not yet connected to the Safe{Wallet} web app or Safe's transaction service. The signers in the demo are server-held testnet keys; real signers would use their own wallets.
+- Safe contracts: `@safe-global/safe-contracts@1.4.1` (LGPL-3.0), used as unmodified bytecode in `src/lib/multisig/safe-artifacts.json`.
+- Not affiliated with Binance or Safe. Built on BNB Chain for exchanges, wallets, teams and AI agents.

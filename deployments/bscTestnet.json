@@ -1,0 +1,10 @@
+{
+  "chain": "bscTestnet",
+  "guard": "0x212521f39568f1288d341a1a3ed9b665dc844a6e",
+  "owner": "0x5294de835440a332a3F090151867EcB3E15e89bc",
+  "operator": "0x4f4d1838272cF3eFaB804b5A597f4f92A74Cb0E9",
+  "reporter": "0x4511087D6DeF11A1A0c2494b5Ee7cA6a0a664292",
+  "tripwire": "0x2579a4a74570B863D1744753B373F52161CFceEC",
+  "txHash": "0xfc3874fe371158015440795273c5fb4ed1f6178e08bc9e82bc08f339bf64367c",
+  "deployedAt": "2026-11-26T13:51:02.043Z"
+}

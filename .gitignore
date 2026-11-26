@@ -6,4 +6,5 @@ node_modules/
 .voice-cache/
 *.tsbuildinfo
 next-env.d.ts
-deployments/local.json
+deployments/local*.json
+.sentry-agent.log

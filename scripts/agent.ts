@@ -12,6 +12,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { recoverMessageAddress, type Address, type Hex } from "viem";
 import { chainName, explorerTx, GUARD_ABI, loadDeployment, publicClient, walletFor } from "../src/lib/chain/config";
+import { checkSafeTx } from "../src/lib/multisig/check";
+import { INCIDENTS } from "../src/lib/multisig/incidents";
+import { fromJson } from "../src/lib/multisig/safe";
+import { activePatterns, loadMultisig, readProposals, readVerdicts, SAFE_GUARD_ABI, writeVerdicts } from "../src/lib/multisig/server";
 import { alertMessage, frozenMessage, healthyMessage, sendTelegram, telegramConfigured } from "../src/lib/sentry/telegram";
 import { allowedBy, approvalMessage, type LearnedRule, type LearningStore } from "../src/lib/sentry/learning";
 import {
@@ -407,6 +411,70 @@ async function checkResolve() {
   phone(healthyMessage(os.hostname()));
 }
 
+// ------------------------------------------------------------------ multisig co-signer
+
+// Sentry is a participant in the Safe: the guard only lets a transaction through after Sentry
+// approved its exact hash on-chain. Sentry decides with fixed rules + the hack database.
+const multisig = loadMultisig(ROOT);
+let coSigning = false;
+
+async function coSign() {
+  if (!multisig || coSigning) return;
+  coSigning = true;
+  try {
+    const verdicts = readVerdicts(STATE_DIR);
+    const todo = readProposals(STATE_DIR).filter((p) => !verdicts[p.id]);
+    if (!todo.length) return;
+    const { patterns } = await activePatterns(STATE_DIR, multisig.guard, deployment!.owner);
+    for (const p of todo) {
+      const result = checkSafeTx({
+        chainId: pub.chain!.id,
+        safe: multisig.safe,
+        tx: fromJson(p.tx),
+        shownHash: p.shownHash,
+        contacts: multisig.contacts,
+        perTxLimit: BigInt(multisig.perTxLimit),
+        delegateAllowed: [multisig.multiSend],
+        // The proposing laptop's health: this agent's own state (the demo can simulate a sick laptop).
+        deviceHealthy: p.deviceHealthy && isHealthy(state.findings),
+        patterns,
+      });
+      const approve = result.verdict === "approve";
+      let onchain: { kind: "approveTx" | "flagTx"; txHash: Hex | null; explorer: string | null; error?: string };
+      try {
+        const reason = result.findings.map((f) => f.title).join("; ").slice(0, 180);
+        const txHash = approve
+          ? await reporter.writeContract({ address: multisig.guard, abi: SAFE_GUARD_ABI, functionName: "approveTx", args: [multisig.safe, result.safeTxHash] } as never)
+          : await reporter.writeContract({ address: multisig.guard, abi: SAFE_GUARD_ABI, functionName: "flagTx", args: [multisig.safe, result.safeTxHash, reason] } as never);
+        await pub.waitForTransactionReceipt({ hash: txHash });
+        onchain = { kind: approve ? "approveTx" : "flagTx", txHash, explorer: explorerTx(txHash) };
+      } catch (e) {
+        onchain = { kind: approve ? "approveTx" : "flagTx", txHash: null, explorer: null, error: e instanceof Error ? e.message.split("\n")[0] : String(e) };
+      }
+      verdicts[p.id] = { ...result, proposalId: p.id, decidedAt: new Date().toISOString(), onchain };
+      writeVerdicts(STATE_DIR, verdicts);
+      log(`Multisig ${approve ? "CO-SIGNED" : "BLOCKED"}: ${p.title}${approve ? "" : ` — ${result.findings.map((f) => f.rule).join(", ")}`}`);
+      if (!approve) {
+        const cited = [...new Set(result.findings.flatMap((f) => f.incidents))]
+          .map((id) => INCIDENTS.find((i) => i.id === id)?.name ?? patterns.find((x) => x.id === id)?.incidentName)
+          .filter(Boolean);
+        phone(
+          [
+            `🛑 <b>Sentry refused to co-sign a Safe transaction</b>`,
+            `${p.signers.length} signers approved: "${p.shown}"`,
+            `It actually does: <code>${result.summary.replace(/</g, "&lt;")}</code>`,
+            "",
+            ...result.findings.map((f) => `• ${f.title}`),
+            cited.length ? `\nMatches: ${cited.join(", ")}` : "",
+          ].join("\n"),
+        );
+      }
+    }
+  } finally {
+    coSigning = false;
+  }
+}
+
 // ------------------------------------------------------------------ main loop
 
 async function main() {
@@ -432,6 +500,10 @@ async function main() {
   setInterval(() => checkTripwire().then(save), 3000);
   setInterval(() => checkNetwork().then(save), 6000);
   setInterval(() => checkResolve(), 1000);
+  if (multisig) {
+    log(`Multisig co-signer: ON for Safe ${multisig.safe} (guard ${multisig.guard}).`);
+    setInterval(() => coSign().catch((e) => log("Co-sign error:", e instanceof Error ? e.message : e)), 1500);
+  }
   setInterval(async () => {
     if (await refreshLearnedRules()) applyLearnedRules();
   }, 2000);

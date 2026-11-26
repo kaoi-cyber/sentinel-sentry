@@ -1,5 +1,5 @@
-import { Dashboard } from "@/components/Dashboard";
+import { MultisigView } from "@/components/MultisigView";
 
 export default function Home() {
-  return <Dashboard />;
+  return <MultisigView />;
 }

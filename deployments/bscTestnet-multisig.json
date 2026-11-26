@@ -1,0 +1,22 @@
+{
+  "chain": "bscTestnet",
+  "safe": "0xcbd202DDD1aBF0A4C2066B277232b4e9bF193d11",
+  "guard": "0x8a13a97e89663b694568fa99151884fc35bfac6d",
+  "singleton": "0x259148242f07d13d98adc815f486b86cde977324",
+  "factory": "0xf8dcdb90d2bd1812938f22bc6933173fb1c887d9",
+  "multiSend": "0x668fbe7145855916486f2bfce162986184e37094",
+  "owners": [
+    "0x818713AeBa16905bdF475779d34AF04e7907611e",
+    "0xbF3e275Afb66f596fB94b5954571049Af967093A",
+    "0x1052fB407c57E7dccDea99B62575BbB0dC34C81C"
+  ],
+  "threshold": 2,
+  "sentinel": "0x4511087D6DeF11A1A0c2494b5Ee7cA6a0a664292",
+  "contacts": [
+    "0x5294de835440a332a3F090151867EcB3E15e89bc",
+    "0xC18d150dE84e54eD60116bC88c155a484BfE9A69"
+  ],
+  "perTxLimit": "10000000000000000",
+  "overrideDelay": 600,
+  "deployedAt": "2026-11-26T13:51:24.947Z"
+}

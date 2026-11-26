@@ -30,6 +30,7 @@ import type { Finding } from "@/lib/sentry/rules";
 import { connectOwner, friendlyError, ownerAction, signApproval } from "@/lib/client/ownerWallet";
 import { approvalMessage, candidateFor, describeRule, NEVER_LEARNABLE_REASON, type LearningStore } from "@/lib/sentry/learning";
 import { speak } from "@/lib/client/voice";
+import { Shell } from "./Shell";
 
 type Status = Awaited<ReturnType<typeof getStatus>>;
 type Ready = Extract<Status, { ready: true }>;
@@ -133,26 +134,6 @@ export function Dashboard() {
       </div>
       <Privacy />
     </Shell>
-  );
-}
-
-function Shell({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
-  return (
-    <div className="mx-auto max-w-7xl px-5 py-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-bnb text-ink">
-            <ShieldCheck size={22} />
-          </div>
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Sentinel Sentry</h1>
-            <p className="text-sm text-muted">One laptop can&apos;t move the money alone · BNB Chain testnet</p>
-          </div>
-        </div>
-        {right}
-      </header>
-      {children}
-    </div>
   );
 }
 

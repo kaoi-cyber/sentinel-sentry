@@ -19,7 +19,9 @@
     "owner": "tsx scripts/owner.ts",
     "check:properties": "tsx scripts/check-properties.ts",
     "check:mutants": "tsx scripts/check-mutants.ts",
-    "telegram:setup": "tsx scripts/telegram-setup.ts"
+    "telegram:setup": "tsx scripts/telegram-setup.ts",
+    "check:multisig": "tsx scripts/check-multisig.ts",
+    "deploy:multisig": "tsx scripts/deploy-multisig.ts"
   },
   "dependencies": {
     "lucide-react": "^1.57.0",
