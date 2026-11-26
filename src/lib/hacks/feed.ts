@@ -105,8 +105,7 @@ export const RULE_TECHNIQUES: Record<string, string[]> = {
   MS_UNLIMITED_APPROVAL: ["Token Approval Abuse", "Phishing"],
   MS_APPROVAL_FOR_ALL: ["Token Approval Abuse", "Phishing"],
   MS_LOOKALIKE_RECIPIENT: ["Phishing", "Impersonation Scam"],
-  MS_UNKNOWN_RECIPIENT: ["Phishing", "Impersonation Scam"],
-  MS_OVER_LIMIT: ["Hot Wallet Key Compromised", "Admin Drain"],
+  // MS_UNKNOWN_RECIPIENT and MS_OVER_LIMIT are policy warnings, not attack signals: no hack lookup.
   MS_DEVICE_UNHEALTHY: ["Malware", "Hot Wallet Key Compromised", "Private Key Compromised", "Key Leaked via Infrastructure", "Supply Chain Attack"],
 };
 

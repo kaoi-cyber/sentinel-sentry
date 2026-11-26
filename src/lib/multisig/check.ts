@@ -21,6 +21,12 @@ export type CheckInput = {
   perTxLimit: bigint;
   delegateAllowed: Address[];
   deviceHealthy: boolean;
+  /**
+   * Strict treasury policy: payments only to known contacts and within the per-payment limit.
+   * Off by default — Sentry checks whether a transaction is SAFE, not who you may pay, so these
+   * two rules only warn. Teams can turn it on with SENTRY_STRICT_POLICY=1.
+   */
+  strictPolicy?: boolean;
   patterns: HackPattern[];
 };
 
@@ -67,6 +73,7 @@ export function checkSafeTx(input: CheckInput): CheckResult {
     findings.push({ rule, severity, title, explanation, incidents: INCIDENTS.filter((i) => i.caughtBy.includes(rule)).map((i) => i.id) });
   const d = decode(tx.data);
   const contacts = input.contacts.map(lower);
+  const strict = input.strictPolicy ?? process.env.SENTRY_STRICT_POLICY === "1";
 
   if (input.shownHash && lower(input.shownHash) !== lower(hash))
     add(
@@ -103,10 +110,24 @@ export function checkSafeTx(input: CheckInput): CheckResult {
     if (alike)
       add("MS_LOOKALIKE_RECIPIENT", "critical", "Recipient is a look-alike of a known contact", `The recipient starts and ends like your contact ${alike.slice(0, 6)}…${alike.slice(-4)} but is a different address.`);
     else if (!contacts.includes(lower(recipient)))
-      add("MS_UNKNOWN_RECIPIENT", "high", "Recipient is not a known contact", "Payments from the Safe go only to contacts on the list. Add the address deliberately first if it is real.");
+      add(
+        "MS_UNKNOWN_RECIPIENT",
+        strict ? "high" : "medium",
+        strict ? "Recipient is not a known contact" : "New recipient (not in your contacts)",
+        strict
+          ? "Strict treasury policy: payments from the Safe go only to contacts on the list."
+          : "Not a security problem on its own. Sentry co-signs, but double-check the address with the recipient through a second channel.",
+      );
   }
   if (tx.value > input.perTxLimit)
-    add("MS_OVER_LIMIT", "high", "Above the per-payment limit", `This sends more than the ${Number(input.perTxLimit) / 1e18} tBNB the policy allows in one payment.`);
+    add(
+      "MS_OVER_LIMIT",
+      strict ? "high" : "medium",
+      strict ? "Above the per-payment limit" : "Larger than this team's usual payments",
+      strict
+        ? `Strict treasury policy: more than ${Number(input.perTxLimit) / 1e18} tBNB in one payment is not allowed.`
+        : `More than ${Number(input.perTxLimit) / 1e18} tBNB in one payment. Not blocked; flagged so the signers notice the size.`,
+    );
 
   if (!input.deviceHealthy)
     add("MS_DEVICE_UNHEALTHY", "high", "Proposed from a laptop with warning signs", "Sentry's agent on the proposing laptop has open alerts. A routine-looking transaction from a compromised device is exactly how hot-wallet breaches happen.");

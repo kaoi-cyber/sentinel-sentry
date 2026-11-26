@@ -51,7 +51,7 @@ server.registerTool(
   {
     title: "Check a Safe transaction with Sentry",
     description:
-      "Ask Sentry whether a proposed Safe multisig transaction should be signed. Sentry decodes the raw transaction, recomputes its hash, checks it against its rules (delegatecall, hidden admin changes, ownership transfers, unlimited approvals, look-alike/unknown recipients, limits, signer-laptop health, owner-approved learned hack patterns) and returns a verdict with reasons and matching real incidents. Read-only: it never signs or sends anything. If what the user was SHOWN differs from the raw transaction, pass the shown_* fields too, so Sentry can detect a swapped payload.",
+      "Ask Sentry whether a proposed Safe multisig transaction should be signed. Sentry decodes the raw transaction, recomputes its hash, checks it for security problems (hidden delegatecall, swapped payload, Safe admin changes, ownership transfers, unlimited approvals, look-alike recipients, signer-laptop health, owner-approved learned hack patterns; new recipients and unusually large amounts are warnings, not blocks) and returns a verdict with reasons and matching real incidents. Read-only: it never signs or sends anything. If what the user was SHOWN differs from the raw transaction, pass the shown_* fields too, so Sentry can detect a swapped payload.",
     inputSchema: {
       to: z.string().regex(ADDRESS).describe("Target address of the Safe transaction"),
       value_wei: z.string().regex(/^\d+$/).optional().describe("Native value in wei (default 0)"),

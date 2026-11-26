@@ -2,11 +2,12 @@
 // Run: npm run check:multisig (all must PASS)
 import { encodeFunctionData, parseEther, type Address } from "viem";
 import { checkSafeTx, type CheckInput } from "../src/lib/multisig/check";
-import { ABI, ATTACKER, benignCorpus, EXAMPLE_NEW_HACK, INCIDENTS, SCENARIOS } from "../src/lib/multisig/incidents";
+import { ABI, ATTACKER, benignCorpus, EXAMPLE_NEW_HACK, INCIDENTS, lookalikeOf, SCENARIOS } from "../src/lib/multisig/incidents";
 import { approvable, draftPattern, testPattern } from "../src/lib/multisig/learnedPatterns";
 import { safeTxHash, simpleTx } from "../src/lib/multisig/safe";
 import { searchHacks, similarHacks, type Hack } from "../src/lib/hacks/feed";
 import snapshot from "../data/hack-feed-snapshot.json";
+const feedForPolicy = () => (snapshot as unknown as { hacks: Hack[] }).hacks;
 
 let failures = 0;
 function check(name: string, ok: boolean) {
@@ -38,8 +39,16 @@ for (const s of SCENARIOS) {
 }
 
 check("delegatecall to the approved MultiSend is allowed", checkSafeTx({ ...base, tx: simpleTx(multiSend, 0n, "0x", 0n, 1) }).verdict === "approve");
-check("over-limit payment to a contact → blocked", checkSafeTx({ ...base, tx: simpleTx(contacts[0], parseEther("0.5"), "0x", 0n) }).verdict === "block");
-check("unknown recipient → blocked", checkSafeTx({ ...base, tx: simpleTx(ATTACKER, parseEther("0.001"), "0x", 0n) }).verdict === "block");
+// Sentry checks SECURITY, not who you may pay: new recipients and large amounts only warn…
+const newRecipient = checkSafeTx({ ...base, strictPolicy: false, tx: simpleTx(ATTACKER, parseEther("0.001"), "0x", 0n) });
+check("new (unknown) recipient → co-signed with a warning", newRecipient.verdict === "approve" && newRecipient.findings.some((f) => f.rule === "MS_UNKNOWN_RECIPIENT" && f.severity === "medium"));
+const big = checkSafeTx({ ...base, strictPolicy: false, tx: simpleTx(contacts[0], parseEther("0.5"), "0x", 0n) });
+check("large payment to a contact → co-signed with a warning", big.verdict === "approve" && big.findings.some((f) => f.rule === "MS_OVER_LIMIT" && f.severity === "medium"));
+// …unless the team turns on strict treasury policy.
+check("strict policy: unknown recipient → blocked", checkSafeTx({ ...base, strictPolicy: true, tx: simpleTx(ATTACKER, parseEther("0.001"), "0x", 0n) }).verdict === "block");
+check("strict policy: over-limit payment → blocked", checkSafeTx({ ...base, strictPolicy: true, tx: simpleTx(contacts[0], parseEther("0.5"), "0x", 0n) }).verdict === "block");
+check("look-alike recipient is still blocked without strict policy (address poisoning is an attack)", checkSafeTx({ ...base, strictPolicy: false, tx: simpleTx(lookalikeOf(contacts[0]), parseEther("0.001"), "0x", 0n) }).verdict === "block");
+check("policy warnings don't pull in hack lookups", similarHacks(feedForPolicy(), ["MS_UNKNOWN_RECIPIENT", "MS_OVER_LIMIT"]).length === 0);
 check("matching shown hash → no mismatch finding", !checkSafeTx({ ...base, tx: simpleTx(contacts[0], 1n, "0x", 0n), shownHash: safeTxHash(97, safe, simpleTx(contacts[0], 1n, "0x", 0n)) }).findings.some((f) => f.rule === "MS_HASH_MISMATCH"));
 check("hash depends on chain id (no cross-chain replay)", safeTxHash(97, safe, simpleTx(contacts[0], 1n, "0x", 0n)) !== safeTxHash(56, safe, simpleTx(contacts[0], 1n, "0x", 0n)));
 check("hash depends on nonce", safeTxHash(97, safe, simpleTx(contacts[0], 1n, "0x", 0n)) !== safeTxHash(97, safe, simpleTx(contacts[0], 1n, "0x", 1n)));

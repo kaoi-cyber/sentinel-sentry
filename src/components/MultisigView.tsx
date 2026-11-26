@@ -292,6 +292,7 @@ function DecisionCard({ p, s, run }: { p: Proposal; s: Ready; run: Run }) {
   const ex = p.execution;
   const blocked = v?.verdict === "block";
   const hardBlock = !!v?.findings.some((f) => f.rule === "MS_DELEGATECALL");
+  const warnings = v?.findings.filter((f) => f.severity === "medium").length ?? 0;
   const waitLeft = p.overrideAt ? p.overrideAt - s.chainNow : null;
   const incidents = [...new Set(v?.findings.flatMap((f) => f.incidents) ?? [])].map((id) => s.incidents.find((i) => i.id === id)?.name ?? s.learned.find((i) => i.id === id)?.name ?? id);
 
@@ -319,7 +320,7 @@ function DecisionCard({ p, s, run }: { p: Proposal; s: Ready; run: Run }) {
             </span>
           ) : (
             <span className="badge bg-text text-ink">
-              <ShieldCheck size={12} /> Co-signed
+              <ShieldCheck size={12} /> Co-signed{warnings ? ` · ${warnings} warning${warnings > 1 ? "s" : ""}` : ""}
             </span>
           )}
           <span className="font-medium">{p.title.split(":")[0]}</span>
@@ -336,12 +337,12 @@ function DecisionCard({ p, s, run }: { p: Proposal; s: Ready; run: Run }) {
             {!v ? (
               <div className="mt-0.5 text-sm text-muted">Decoding…</div>
             ) : v.findings.length === 0 ? (
-              <div className="mt-0.5 text-sm">Matches what they saw. Within policy.</div>
+              <div className="mt-0.5 text-sm">Matches what they saw. No security problem.</div>
             ) : (
               <ul className="mt-0.5 space-y-0.5 text-sm">
                 {v.findings.map((f) => (
-                  <li key={f.rule} title={f.explanation} className={f.severity === "critical" ? "font-semibold text-bnb" : ""}>
-                    {f.title}
+                  <li key={f.rule} title={f.explanation} className={f.severity === "critical" ? "font-semibold text-bnb" : f.severity === "medium" ? "text-muted" : ""}>
+                    {f.severity === "medium" ? `Warning: ${f.title}` : f.title}
                   </li>
                 ))}
               </ul>
@@ -564,17 +565,19 @@ function TestYourOwn({ s, learned }: { s: Ready; learned: LearnedIncident[] }) {
                 </span>
               ) : (
                 <span className="badge bg-text text-ink">
-                  <ShieldCheck size={12} /> Sentry would co-sign
+                  <ShieldCheck size={12} /> Sentry would co-sign{r.findings.length ? ` · ${r.findings.length} warning${r.findings.length > 1 ? "s" : ""}` : ""}
                 </span>
               )}
               <code className="mt-2 block break-all font-mono text-[11px] text-text">{r.summary}</code>
               {r.findings.length === 0 ? (
-                <p className="mt-2 text-xs text-muted">Within policy: known recipient, within the limit, no risky operation.</p>
+                <p className="mt-2 text-xs text-muted">No security problem found: no risky operation, nothing hidden, no look-alike address.</p>
               ) : (
                 <ul className="mt-2 space-y-1.5 text-xs">
                   {r.findings.map((x) => (
                     <li key={x.rule}>
-                      <b className={x.severity === "critical" ? "text-bnb" : ""}>{x.title}</b>
+                      <b className={x.severity === "critical" ? "text-bnb" : x.severity === "medium" ? "font-medium text-muted" : ""}>
+                        {x.severity === "medium" ? `Warning: ${x.title}` : x.title}
+                      </b>
                       <span className="block text-muted">{x.explanation}</span>
                     </li>
                   ))}

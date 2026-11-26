@@ -56,10 +56,11 @@ In every case more humans approving didn't help, because each human trusted thei
 - **The co-signer check** (`src/lib/multisig/check.ts`) covers:
   - hash mismatch, delegatecall, Safe owner/threshold/module/guard changes;
   - `transferOwnership`/upgrades, unlimited approvals, `setApprovalForAll`;
-  - look-alike and unknown recipients, per-payment limits;
+  - look-alike recipients (address poisoning);
   - **signer-laptop health**.
 
   Every finding cites the incident it comes from.
+- **Security, not spending control.** Sentry asks "is this transaction safe?", not "who may we pay?". A **new recipient** or an **unusually large amount** only adds a *warning*: Sentry still co-signs and tells the signers to double-check. Teams that want allowlist-only payments and hard limits can turn on strict treasury policy (`SENTRY_STRICT_POLICY=1`).
 - **The hack database** (`src/lib/multisig/incidents.ts`) has 6 real incidents mapped to rules, plus a simplified replay of each pattern against the test Safe.
 - **Learning new hacks, with a human gate:**
   1. A reported hack becomes a draft pattern (its function selector or target).
