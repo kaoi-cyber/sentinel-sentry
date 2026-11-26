@@ -138,6 +138,19 @@ export function checkClipboard(prev: ClipboardMemory, text: string, now: number)
   return { memory: { address: t, at: now }, finding: null };
 }
 
+// ---------------------------------------------------------------- unsigned programs
+
+/** macOS's sealed system volume is read-only and Apple-signed, so programs there are trusted. */
+export function isSealedSystemPath(p: string): boolean {
+  return p.startsWith("/System/") || p.startsWith("/usr/") || p.startsWith("/bin/") || p.startsWith("/sbin/");
+}
+
+/** macOS signs bundles, not the program inside: check `X.app` / `X.xpc` instead of `X.app/Contents/MacOS/X`. */
+export function signatureTarget(p: string): string {
+  const m = p.match(/^(.*?\.(?:app|xpc|appex|framework|bundle))\/Contents\/MacOS\//);
+  return m ? m[1] : p;
+}
+
 // ---------------------------------------------------------------- baselines
 
 /** Items present now that were not in the baseline. */

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
   BookCheck,
   Timer,
   GraduationCap,
@@ -118,18 +117,31 @@ export function Dashboard() {
         </div>
       }
     >
-      <HowItWorks s={status} />
-      <StatusBand s={status} />
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_380px]">
+      <section className="max-w-2xl pt-6">
+        <h1 className="text-3xl font-semibold tracking-tight md:text-4xl">
+          Signer laptops <span className="text-bnb">tell Sentry when they&apos;re compromised.</span>
+        </h1>
+        <p className="mt-3 text-muted">
+          An agent on each signer&apos;s laptop watches for warning signs. While a laptop looks unhealthy, Sentry refuses to co-sign and the hot-wallet guard freezes.
+        </p>
+      </section>
+      <div className="mt-8">
+        <StatusBand s={status} />
+      </div>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_360px]">
         <div className="space-y-6">
           <Alerts findings={status.agent?.findings ?? []} learning={status.learning} onChange={refresh} />
-          <LearnedRules s={status} owner={owner} setOwner={setOwner} onChange={refresh} />
           <Checks s={status} />
+          <More title="Learned rules" sub="exceptions the owner approved">
+            <LearnedRules s={status} owner={owner} setOwner={setOwner} onChange={refresh} />
+          </More>
         </div>
         <div className="space-y-6">
-          <LaptopPanel s={status} onDone={refresh} />
           <OwnerPanel s={status} onDone={refresh} account={owner} setAccount={setOwner} />
-          <Activity s={status} />
+          <LaptopPanel s={status} onDone={refresh} />
+          <More title="On-chain record" sub="every report, freeze and payment">
+            <Activity s={status} />
+          </More>
         </div>
       </div>
       <Privacy />
@@ -143,58 +155,6 @@ function AgentBadge({ online }: { online: boolean }) {
       <span className={`h-2 w-2 rounded-full ${online ? "pulse-dot bg-safe" : "bg-danger"}`} />
       {online ? "Agent watching" : "Agent offline"}
     </span>
-  );
-}
-
-/** Three steps, each with its live state, so the whole idea reads in five seconds. */
-function HowItWorks({ s }: { s: Ready }) {
-  const healthy = s.agent?.healthy ?? false;
-  const phoneOn = s.agent?.phone?.enabled ?? false;
-  const steps = [
-    {
-      icon: Laptop,
-      title: "1 · Agent watches the laptop",
-      text: "Tripwire wallet, startup items, clipboard, unsigned programs",
-      state: !s.agentOnline ? "Agent offline" : healthy ? "Healthy" : "Warning signs",
-      tone: !s.agentOnline || !healthy ? "text-danger" : "text-safe",
-    },
-    {
-      icon: Lock,
-      title: "2 · Guard contract decides",
-      text: "On BNB Chain: no fresh healthy report → no money moves",
-      state: s.guard.frozen ? "Frozen" : "Open",
-      tone: s.guard.frozen ? "text-danger" : "text-safe",
-    },
-    {
-      icon: Smartphone,
-      title: "3 · Your phone has the last word",
-      text: "Gets the alerts, approves big payments, unfreezes",
-      state: phoneOn ? `Phone alerts on${s.agent?.phone?.sent ? ` · ${s.agent.phone.sent} sent` : ""}` : "Phone alerts off",
-      tone: phoneOn ? "text-safe" : "text-muted",
-    },
-  ];
-  return (
-    <section className="mb-4 grid items-stretch gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
-      {steps.map((st, i) => (
-        <div key={st.title} className="contents">
-          <div className="flex items-start gap-3 rounded-xl border border-line bg-surface/70 px-4 py-3">
-            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-bnb/15 text-bnb">
-              <st.icon size={16} />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold">{st.title}</div>
-              <div className="text-xs text-muted">{st.text}</div>
-              <div className={`mt-1 text-xs font-semibold ${st.tone}`}>{st.state}</div>
-            </div>
-          </div>
-          {i < steps.length - 1 && (
-            <div className="hidden items-center justify-center text-bnb md:flex">
-              <ArrowRight size={18} />
-            </div>
-          )}
-        </div>
-      ))}
-    </section>
   );
 }
 
@@ -692,26 +652,23 @@ function Activity({ s }: { s: Ready }) {
 
 function Privacy() {
   return (
-    <section className="mt-6 grid gap-4 md:grid-cols-2">
-      <div className="card p-5 text-sm">
-        <h3 className="font-semibold text-safe">Sentry watches</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
-          <li>A bait wallet planted on the laptop (on-chain tripwire)</li>
-          <li>New startup items (how malware survives restarts)</li>
-          <li>Wallet addresses in the clipboard, only to spot swaps</li>
-          <li>Unsigned programs that start talking to the internet</li>
-          <li>New browser extensions</li>
-        </ul>
-      </div>
-      <div className="card p-5 text-sm">
-        <h3 className="font-semibold text-danger">Sentry never collects</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
-          <li>Keystrokes, screenshots or screen recordings</li>
-          <li>Browsing history, messages or file contents</li>
-          <li>Any clipboard text that is not a wallet address</li>
-        </ul>
-        <p className="mt-2 text-xs text-muted">The employee sees exactly what the agent sees, on this page. Only a hash of each health report goes on-chain.</p>
-      </div>
-    </section>
+    <p className="mt-8 text-center text-xs text-muted">
+      Sentry watches only a bait wallet, startup items, wallet addresses in the clipboard, unsigned programs online and new browser extensions.
+      It never collects keystrokes, screens, browsing, messages or file contents. Only a hash of each health report goes on-chain.
+    </p>
+  );
+}
+
+/** A secondary section, closed by default. */
+function More({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="card flex cursor-pointer select-none list-none items-center gap-2 px-5 py-3">
+        <span className="font-semibold">{title}</span>
+        <span className="text-xs text-muted">{sub}</span>
+        <span className="ml-auto text-muted transition group-open:rotate-180">▾</span>
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
   );
 }

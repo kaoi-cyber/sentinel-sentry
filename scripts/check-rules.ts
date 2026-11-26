@@ -1,6 +1,6 @@
 // Sanity checks for the detection rules. Run: npm run check:rules (all must PASS)
 import { allowedBy, approvalMessage, candidateFor, type LearnedRule } from "../src/lib/sentry/learning";
-import { buildReport, checkClipboard, isHealthy, learnedRulesHash, looksAlike, makeFinding, newItems, reportHash, tripwireFired } from "../src/lib/sentry/rules";
+import { buildReport, checkClipboard, isHealthy, isSealedSystemPath, learnedRulesHash, signatureTarget, looksAlike, makeFinding, newItems, reportHash, tripwireFired } from "../src/lib/sentry/rules";
 
 let failures = 0;
 function check(name: string, ok: boolean) {
@@ -49,6 +49,13 @@ check("report hash is stable for the same report", reportHash(a) === reportHash(
 check("report hash changes when findings change", reportHash(a) !== reportHash(c));
 check("report hash is bytes32", /^0x[0-9a-f]{64}$/.test(reportHash(a)));
 check("report with high finding is unhealthy", c.healthy === false && c.open_findings.length === 1);
+
+// ---- unsigned-program check: no false alarms on Apple's own helpers
+const webkit = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking";
+check("Apple system helper on the sealed volume is trusted", isSealedSystemPath(webkit));
+check("user app outside the system volume is still checked", !isSealedSystemPath("/Users/me/Downloads/update"));
+check("program inside an .app is checked through its bundle", signatureTarget("/Applications/Slack.app/Contents/MacOS/Slack") === "/Applications/Slack.app");
+check("loose binary is checked as itself", signatureTarget("/tmp/x/evil") === "/tmp/x/evil");
 
 // ---- learning loop
 const startup = makeFinding("NEW_STARTUP_ITEM", { path: "/Users/me/Library/LaunchAgents/com.docker.helper.plist" });

@@ -24,6 +24,8 @@ import {
   checkClipboard,
   FREEZES,
   isHealthy,
+  isSealedSystemPath,
+  signatureTarget,
   makeFinding,
   newItems,
   reportHash,
@@ -347,9 +349,11 @@ async function networkPrograms(): Promise<string[]> {
 }
 
 async function isSigned(p: string): Promise<boolean> {
-  if (signedCache.has(p)) return signedCache.get(p)!;
-  const ok = await run("codesign", ["-v", p], { timeout: 8000 }).then(() => true, () => false);
-  signedCache.set(p, ok);
+  if (isSealedSystemPath(p)) return true;
+  const target = signatureTarget(p);
+  if (signedCache.has(target)) return signedCache.get(target)!;
+  const ok = await run("codesign", ["-v", target], { timeout: 8000 }).then(() => true, () => false);
+  signedCache.set(target, ok);
   return ok;
 }
 
