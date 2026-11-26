@@ -44,11 +44,30 @@ export function publicClient() {
   return createPublicClient({ chain: chain(), transport: http(rpcUrl()), pollingInterval: 1_000 });
 }
 
+/**
+ * Reads private keys from an environment variable, forgiving the usual copy-paste slips on hosts
+ * like Vercel: surrounding quotes, spaces, line breaks, or the "NAME=" prefix pasted into the value.
+ * Never returns or logs the key itself in an error.
+ */
+export function keysFromEnv(envName: string): { keys: Hex[]; problem: string | null } {
+  let raw = (process.env[envName] ?? "").trim();
+  if (raw.startsWith(`${envName}=`)) raw = raw.slice(envName.length + 1);
+  const parts = raw
+    .split(/[\s,;]+/)
+    .map((p) => p.trim().replace(/^["']|["']$/g, ""))
+    .filter(Boolean)
+    .map((p) => (/^[0-9a-fA-F]{64}$/.test(p) ? `0x${p}` : p));
+  if (!parts.length) return { keys: [], problem: `${envName} is missing` };
+  const bad = parts.filter((p) => !/^0x[0-9a-fA-F]{64}$/.test(p)).length;
+  if (bad) return { keys: [], problem: `${envName} has ${bad} value(s) that are not a 0x + 64 hex private key` };
+  return { keys: parts as Hex[], problem: null };
+}
+
 /** Wallet client for one of the generated testnet keys (reporter or operator). */
 export function walletFor(envName: "REPORTER_KEY" | "OPERATOR_KEY") {
-  const key = process.env[envName];
-  if (!key) throw new Error(`${envName} is missing from .env.local — run \`npm run setup\` first.`);
-  const account = privateKeyToAccount(key as Hex);
+  const { keys, problem } = keysFromEnv(envName);
+  if (problem) throw new Error(`${problem}. Locally run \`npm run setup\`; on a host, check its environment variables.`);
+  const account = privateKeyToAccount(keys[0]);
   return createWalletClient({ account, chain: chain(), transport: http(rpcUrl()) });
 }
 

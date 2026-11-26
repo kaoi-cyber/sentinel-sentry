@@ -131,8 +131,8 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "normal",
     title: "Normal payment to a known contact",
-    shown: "Send 0.002 tBNB to a known contact",
-    build: ({ nonce, contacts }) => ({ tx: simpleTx(contacts[0], parseEther("0.002"), "0x", nonce) }),
+    shown: "Send 0.0001 tBNB to a known contact",
+    build: ({ nonce, contacts }) => ({ tx: simpleTx(contacts[0], parseEther("0.0001"), "0x", nonce) }),
   },
   {
     id: "bybit",
@@ -146,10 +146,10 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "wazirx",
     title: "WazirX-style: screen shows one thing, signature says another",
-    shown: "Send 0.002 tBNB to a known contact",
+    shown: "Send 0.0001 tBNB to a known contact",
     incident: "wazirx-2024",
     build: ({ safe, nonce, contacts }) => ({
-      shownTx: simpleTx(contacts[0], parseEther("0.002"), "0x", nonce),
+      shownTx: simpleTx(contacts[0], parseEther("0.0001"), "0x", nonce),
       tx: simpleTx(safe, 0n, encodeFunctionData({ abi: ABI, functionName: "addOwnerWithThreshold", args: [ATTACKER, 1n] }), nonce),
     }),
   },
@@ -173,9 +173,9 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "poisoning",
     title: "Address poisoning: look-alike recipient",
-    shown: "Send 0.002 tBNB to a known contact",
+    shown: "Send 0.0001 tBNB to a known contact",
     incident: "address-poisoning",
-    build: ({ nonce, contacts }) => ({ tx: simpleTx(lookalikeOf(contacts[0]), parseEther("0.002"), "0x", nonce) }),
+    build: ({ nonce, contacts }) => ({ tx: simpleTx(lookalikeOf(contacts[0]), parseEther("0.0001"), "0x", nonce) }),
   },
   {
     id: "copycat",
@@ -186,9 +186,9 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "hotwallet",
     title: "Normal-looking payment from a compromised laptop",
-    shown: "Send 0.002 tBNB to a known contact",
+    shown: "Send 0.0001 tBNB to a known contact",
     incident: "exchange-hotwallet-2026",
-    build: ({ nonce, contacts }) => ({ tx: simpleTx(contacts[0], parseEther("0.002"), "0x", nonce), deviceHealthy: false }),
+    build: ({ nonce, contacts }) => ({ tx: simpleTx(contacts[0], parseEther("0.0001"), "0x", nonce), deviceHealthy: false }),
   },
 ];
 

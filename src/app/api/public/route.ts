@@ -9,7 +9,7 @@ import { benignCorpus, SCENARIOS } from "@/lib/multisig/incidents";
 import { approvable, draftPattern, patternApprovalMessage, testPattern, type LearnedIncident } from "@/lib/multisig/learnedPatterns";
 import { isPublicDemo, publicStatus, rateLimited, verifiedPatterns } from "@/lib/multisig/publicDemo";
 import { fromJson, safeTxHash, simpleTx, toJson, type SafeTxJson } from "@/lib/multisig/safe";
-import { executeSafeTx, loadMultisig, ownerAccounts, SAFE_ABI, SAFE_GUARD_ABI, signSafeTx } from "@/lib/multisig/server";
+import { configCheck, executeSafeTx, loadMultisig, ownerAccounts, SAFE_ABI, SAFE_GUARD_ABI, signSafeTx } from "@/lib/multisig/server";
 import { walletFor } from "@/lib/chain/config";
 import { getFeed, similarHacks } from "@/lib/hacks/feed";
 import { checkCustom } from "@/lib/multisig/customCheck";
@@ -18,7 +18,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function GET() {
-  return NextResponse.json(await publicStatus(), { headers: { "Cache-Control": "no-store" } });
+  // Includes a configuration check (ok / missing / invalid — never the key values).
+  return NextResponse.json({ ...(await publicStatus()), config: configCheck() }, { headers: { "Cache-Control": "no-store" } });
 }
 
 type ClientProposal = { id: string; tx: SafeTxJson; signatures: Hex; safeTxHash: Hex };
@@ -32,7 +33,8 @@ export async function POST(req: Request) {
   const action = String(body.action ?? "");
   const pub = publicClient();
   const chainId = chain().id;
-  const owners = ownerAccounts();
+  let ownersCache: ReturnType<typeof ownerAccounts> | null = null;
+  const owners = () => (ownersCache ??= ownerAccounts());
 
   // Actions that spend test BNB are rate-limited per visitor.
   if (["propose", "execute", "override"].includes(action) && rateLimited(req)) {
@@ -56,7 +58,7 @@ export async function POST(req: Request) {
         if (!s) return NextResponse.json({ error: "Unknown scenario" }, { status: 400 });
         const nonce = (await pub.readContract({ address: ms.safe, abi: SAFE_ABI, functionName: "nonce" } as never)) as bigint;
         const built = s.build({ safe: ms.safe, nonce, contacts: ms.contacts });
-        const signers = owners.slice(0, 2);
+        const signers = owners().slice(0, 2);
         const patterns = await verifiedPatterns(body.learned as LearnedIncident[] | undefined, ms.guard, treasury.owner);
         const shownHash = built.shownTx ? safeTxHash(chainId, ms.safe, built.shownTx) : undefined;
         const result = checkSafeTx({
@@ -101,13 +103,13 @@ export async function POST(req: Request) {
       case "execute": {
         const p = body.proposal as ClientProposal;
         if (!p?.tx || !p.signatures) return NextResponse.json({ error: "Missing proposal" }, { status: 400 });
-        const r = await executeSafeTx(owners[0], ms.safe, fromJson(p.tx), p.signatures);
+        const r = await executeSafeTx(owners()[0], ms.safe, fromJson(p.tx), p.signatures);
         return NextResponse.json({ ok: true, execution: { ok: r.ok, txHash: r.txHash, explorer: r.txHash ? explorerTx(r.txHash) : null, reason: r.reason, at: new Date().toISOString() } });
       }
       case "override": {
         const p = body.proposal as ClientProposal;
         if (!p?.safeTxHash) return NextResponse.json({ error: "Missing proposal" }, { status: 400 });
-        const wallet = createWalletClient({ account: owners[0], chain: chain(), transport: http(rpcUrl()) });
+        const wallet = createWalletClient({ account: owners()[0], chain: chain(), transport: http(rpcUrl()) });
         const hash = await wallet.writeContract({ address: ms.guard, abi: SAFE_GUARD_ABI, functionName: "requestOverride", args: [ms.safe, p.safeTxHash] } as never);
         await pub.waitForTransactionReceipt({ hash });
         const at = (await pub.readContract({ address: ms.guard, abi: SAFE_GUARD_ABI, functionName: "overrideRequestedAt", args: [ms.safe, p.safeTxHash] } as never)) as bigint;

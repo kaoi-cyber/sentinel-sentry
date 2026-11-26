@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { createWalletClient, http, recoverMessageAddress, type Address, type Hex } from "viem";
 import { privateKeyToAccount, type LocalAccount, type PrivateKeyAccount } from "viem/accounts";
-import { chain, chainName, publicClient, rpcUrl } from "../chain/config";
+import { chain, chainName, keysFromEnv, publicClient, rpcUrl } from "../chain/config";
 import type { CheckResult, HackPattern } from "./check";
 import { patternApprovalMessage, type LearnedIncident } from "./learnedPatterns";
 import { safeTypedData, type SafeTx, type SafeTxJson } from "./safe";
@@ -39,8 +39,21 @@ export function loadMultisig(root = process.cwd()): MultisigDeployment | null {
 }
 
 export function ownerAccounts(): PrivateKeyAccount[] {
-  const keys = (process.env.SAFE_OWNER_KEYS ?? "").split(",").filter(Boolean);
-  return keys.map((k) => privateKeyToAccount(k as Hex));
+  const { keys, problem } = keysFromEnv("SAFE_OWNER_KEYS");
+  if (problem) throw new Error(`${problem}. It should be three 0x… keys separated by commas.`);
+  if (keys.length < 2) throw new Error("SAFE_OWNER_KEYS needs at least 2 signer keys (the Safe is 2-of-3).");
+  return keys.map((k) => privateKeyToAccount(k));
+}
+
+/** Safe-to-show configuration check for hosts: says ok / missing / invalid, never the values. */
+export function configCheck() {
+  const reporter = keysFromEnv("REPORTER_KEY");
+  const owners = keysFromEnv("SAFE_OWNER_KEYS");
+  return {
+    REPORTER_KEY: reporter.problem ?? "ok",
+    SAFE_OWNER_KEYS: owners.problem ?? (owners.keys.length >= 2 ? `ok (${owners.keys.length} keys)` : "needs at least 2 keys"),
+    PUBLIC_DEMO: process.env.PUBLIC_DEMO === "1" ? "ok" : "not set to 1",
+  };
 }
 
 // ---------------------------------------------------------------- files
