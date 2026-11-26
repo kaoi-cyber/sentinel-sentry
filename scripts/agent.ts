@@ -6,14 +6,16 @@
 //   high/crit. → freezes SentryGuard and posts an unhealthy report, straight away
 // The dashboard reads .sentry/state.json, which this agent keeps up to date.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { Address, Hex } from "viem";
+import { recoverMessageAddress, type Address, type Hex } from "viem";
 import { chainName, explorerTx, GUARD_ABI, loadDeployment, publicClient, walletFor } from "../src/lib/chain/config";
+import { allowedBy, approvalMessage, type LearnedRule, type LearningStore } from "../src/lib/sentry/learning";
 import {
   buildReport,
+  learnedRulesHash,
   checkClipboard,
   FREEZES,
   isHealthy,
@@ -28,7 +30,7 @@ import {
   type RuleId,
   type TripwireState,
 } from "../src/lib/sentry/rules";
-import { loadEnv, RESOLVE_FILE, ROOT, STATE_DIR, STATE_FILE } from "./env";
+import { LEARN_FILE, loadEnv, RESOLVE_FILE, ROOT, STATE_DIR, STATE_FILE } from "./env";
 
 loadEnv();
 const run = promisify(execFile);
@@ -63,6 +65,7 @@ const state = {
   findings: [] as Finding[],
   healthy: true,
   actions: [] as ChainAction[],
+  learning: { approved: 0, rulesHash: learnedRulesHash([]), invalidSignatures: 0, allowedEvents: 0 },
   lastError: null as string | null,
 };
 
@@ -104,7 +107,14 @@ function checkStatuses() {
 
 function sendReport() {
   return enqueue(async () => {
-    const report = buildReport({ hostname: os.hostname(), platform: process.platform, checks: checkStatuses(), findings: state.findings });
+    const report = buildReport({
+      hostname: os.hostname(),
+      platform: process.platform,
+      checks: checkStatuses(),
+      findings: state.findings,
+      learnedRulesHash: learnedRulesHash(approvedRules),
+      learnedRulesCount: approvedRules.length,
+    });
     const hash = reportHash(report);
     mkdirSync(path.join(STATE_DIR, "reports"), { recursive: true });
     writeFileSync(path.join(STATE_DIR, "reports", `${hash}.json`), JSON.stringify(report, null, 2));
@@ -133,7 +143,71 @@ function freezeGuard(reason: string) {
 
 let lastReportAt = 0;
 
+// ------------------------------------------------------------------ learned rules (owner-signed)
+
+// The learning file sits on this laptop, so malware could edit it. A rule only counts if it
+// carries a valid signature from the guard's OWNER (the second device) over approvalMessage().
+let approvedRules: LearnedRule[] = [];
+const signatureOk = new Map<string, boolean>();
+
+async function refreshLearnedRules(): Promise<boolean> {
+  let store: LearningStore | null = null;
+  try {
+    store = existsSync(LEARN_FILE) ? (JSON.parse(readFileSync(LEARN_FILE, "utf8")) as LearningStore) : null;
+  } catch {
+    store = null;
+  }
+  const valid: LearnedRule[] = [];
+  let invalid = 0;
+  for (const r of store?.rules ?? []) {
+    if (r.status !== "approved") continue;
+    const key = `${r.id}|${r.rule}|${r.key}|${r.value}|${r.signature}`;
+    if (!signatureOk.has(key)) {
+      const ok = await recoverMessageAddress({ message: approvalMessage(r, GUARD), signature: (r.signature ?? "0x") as Hex })
+        .then((a) => a.toLowerCase() === deployment!.owner.toLowerCase())
+        .catch(() => false);
+      signatureOk.set(key, ok);
+    }
+    if (signatureOk.get(key)) valid.push(r);
+    else invalid++;
+  }
+  const changed = learnedRulesHash(valid) !== learnedRulesHash(approvedRules);
+  approvedRules = valid;
+  state.learning.approved = valid.length;
+  state.learning.rulesHash = learnedRulesHash(valid);
+  state.learning.invalidSignatures = invalid;
+  return changed;
+}
+
+/** After a new rule is approved: clear open findings it covers, and report healthy if that was all. */
+function applyLearnedRules() {
+  const wasHealthy = isHealthy(state.findings);
+  let cleared = 0;
+  for (const f of state.findings) {
+    if (f.resolved) continue;
+    const r = allowedBy(approvedRules, f.rule, f.evidence);
+    if (r) {
+      f.resolved = true;
+      f.allowedBy = r.id;
+      cleared++;
+    }
+  }
+  if (cleared) {
+    log(`Owner-approved rule cleared ${cleared} alert(s).`);
+    for (const id of Object.keys(state.checks) as CheckId[]) if (state.checks[id].status === "alert") setCheck(id, "ok", "Cleared by an owner-approved rule");
+  }
+  save();
+  if (cleared && !wasHealthy && isHealthy(state.findings)) sendReport();
+  else if (!cleared) sendReport(); // new rules hash → new report on-chain
+}
+
 function raise(rule: RuleId, evidence: Record<string, string>) {
+  const allow = allowedBy(approvedRules, rule, evidence);
+  if (allow) {
+    state.learning.allowedEvents++;
+    log(`Allowed by owner-approved rule ${allow.id}: ${rule}`, evidence);
+    return;
+  }
   const f = makeFinding(rule, evidence);
   state.findings.unshift(f);
   state.findings = state.findings.slice(0, 50);
@@ -163,10 +237,9 @@ let startupBase = new Set<string>();
 
 function checkPersistence() {
   const now = startupNow();
-  for (const p of newItems(startupBase, now)) {
-    startupBase.add(p);
-    raise("NEW_STARTUP_ITEM", { path: p });
-  }
+  for (const p of newItems(startupBase, now)) raise("NEW_STARTUP_ITEM", { path: p });
+  // Track the current set, so an item that is removed and added back is checked again.
+  startupBase = new Set(now);
   setCheck("persistence", "ok", `${now.length} startup items, none new`);
 }
 
@@ -186,9 +259,9 @@ let extensionBase = new Set<string>();
 function checkExtensions() {
   const now = extensionsNow();
   for (const p of newItems(extensionBase, now)) {
-    extensionBase.add(p);
     raise("NEW_BROWSER_EXTENSION", { id: path.basename(p), browser: p.split("/Application Support/")[1]?.split("/")[0] ?? "browser" });
   }
+  extensionBase = new Set(now);
   setCheck("extensions", "ok", `${now.length} extensions known, none new`);
 }
 
@@ -299,6 +372,7 @@ async function main() {
   log(`Sentinel Sentry agent · chain ${chainName()} · guard ${GUARD}`);
   log("Watching: tripwire wallet, startup items, clipboard addresses, unsigned programs online, browser extensions.");
   log("Not watching: keystrokes, screen, file contents, browsing. Only addresses are read from the clipboard.");
+  await refreshLearnedRules();
   await baseline();
   await Promise.all([checkTripwire(), checkNetwork()]);
   checkPersistence();
@@ -316,6 +390,9 @@ async function main() {
   setInterval(() => checkTripwire().then(save), 3000);
   setInterval(() => checkNetwork().then(save), 6000);
   setInterval(() => checkResolve(), 1000);
+  setInterval(async () => {
+    if (await refreshLearnedRules()) applyLearnedRules();
+  }, 2000);
   setInterval(() => {
     if (isHealthy(state.findings) && Date.now() - lastReportAt > REPORT_EVERY_MS) sendReport();
   }, 10_000);

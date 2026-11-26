@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BookCheck,
+  GraduationCap,
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
@@ -23,7 +25,8 @@ import {
 } from "lucide-react";
 import type { getStatus } from "@/lib/server/status";
 import type { Finding } from "@/lib/sentry/rules";
-import { connectOwner, friendlyError, ownerAction } from "@/lib/client/ownerWallet";
+import { connectOwner, friendlyError, ownerAction, signApproval } from "@/lib/client/ownerWallet";
+import { approvalMessage, candidateFor, describeRule, NEVER_LEARNABLE_REASON, type LearningStore } from "@/lib/sentry/learning";
 import { speak } from "@/lib/client/voice";
 
 type Status = Awaited<ReturnType<typeof getStatus>>;
@@ -46,6 +49,7 @@ const timeAgo = (iso: string) => {
 export function Dashboard() {
   const [status, setStatus] = useState<Status | null>(null);
   const [voiceOn, setVoiceOn] = useState(false);
+  const [owner, setOwner] = useState<`0x${string}` | null>(null);
   const seen = useRef<Set<string> | null>(null);
   const lastFrozen = useRef<boolean | null>(null);
 
@@ -114,12 +118,13 @@ export function Dashboard() {
       <StatusBand s={status} />
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-6">
-          <Alerts findings={status.agent?.findings ?? []} />
+          <Alerts findings={status.agent?.findings ?? []} learning={status.learning} onChange={refresh} />
+          <LearnedRules s={status} owner={owner} setOwner={setOwner} onChange={refresh} />
           <Checks s={status} />
         </div>
         <div className="space-y-6">
           <LaptopPanel s={status} onDone={refresh} />
-          <OwnerPanel s={status} onDone={refresh} />
+          <OwnerPanel s={status} onDone={refresh} account={owner} setAccount={setOwner} />
           <Activity s={status} />
         </div>
       </div>
@@ -205,7 +210,13 @@ function StatusBand({ s }: { s: Ready }) {
   );
 }
 
-function Alerts({ findings }: { findings: Finding[] }) {
+async function learn(body: Record<string, string>) {
+  const r = await fetch("/api/learn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json());
+  if (r.error) throw new Error(r.error);
+  return r;
+}
+
+function Alerts({ findings, learning, onChange }: { findings: Finding[]; learning: LearningStore; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const open = findings.filter((f) => !f.resolved);
   return (
@@ -241,7 +252,7 @@ function Alerts({ findings }: { findings: Finding[] }) {
               <div className="flex flex-wrap items-center gap-2">
                 <Severity s={f.severity} />
                 <span className="font-medium">{f.title}</span>
-                <span className="ml-auto text-xs text-muted">{f.resolved ? "reviewed · " : ""}{timeAgo(f.at)}</span>
+                <span className="ml-auto text-xs text-muted">{f.allowedBy ? "cleared by approved rule · " : f.resolved ? "reviewed · " : ""}{timeAgo(f.at)}</span>
               </div>
               <p className="mt-2 text-sm text-muted">{f.explanation}</p>
               <div className="mt-2 flex flex-wrap gap-2">
@@ -252,10 +263,153 @@ function Alerts({ findings }: { findings: Finding[] }) {
                   </span>
                 ))}
               </div>
+              {!f.resolved && <Teach f={f} learning={learning} onChange={onChange} />}
             </li>
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** Review buttons: the start of the Generate → Verify → Learn loop. */
+function Teach({ f, learning, onChange }: { f: Finding; learning: LearningStore; onChange: () => void }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const suspicious = learning.confirmedSuspicious.includes(f.id);
+  const c = candidateFor(f);
+  const pending = c && learning.rules.find((r) => r.rule === c.rule && r.value === c.value && r.status === "candidate");
+  const act = async (action: "teach" | "suspicious") => {
+    try {
+      await learn({ action, findingId: f.id });
+      setMsg(action === "teach" ? "Candidate rule created. It does nothing until the owner signs it." : "Confirmed as suspicious. Nothing will be allowed.");
+      onChange();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
+  if (suspicious) return <p className="mt-3 text-xs font-medium text-danger">Confirmed suspicious by a reviewer.</p>;
+  return (
+    <div className="mt-3 border-t border-line/70 pt-3">
+      {c ? (
+        <div className="flex flex-wrap gap-2">
+          <button disabled={!!pending} onClick={() => act("teach")} className="rounded-lg border border-violet/60 px-2.5 py-1 text-xs hover:bg-violet/10 disabled:opacity-50">
+            {pending ? "Waiting for owner's signature" : "That was me: teach Sentry"}
+          </button>
+          <button onClick={() => act("suspicious")} className="rounded-lg border border-danger/50 px-2.5 py-1 text-xs text-danger hover:bg-danger/10">
+            Suspicious
+          </button>
+        </div>
+      ) : (
+        <p className="text-xs text-muted">{NEVER_LEARNABLE_REASON[f.rule] ?? "This alert can't be allowed."}</p>
+      )}
+      {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
+    </div>
+  );
+}
+
+function LearnedRules({ s, owner, setOwner, onChange }: { s: Ready; owner: `0x${string}` | null; setOwner: (a: `0x${string}`) => void; onChange: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const rules = s.learning.rules.filter((r) => r.status !== "rejected");
+  const stats = s.agent?.learning;
+  const isOwner = owner && owner.toLowerCase() === s.guard.owner.toLowerCase();
+
+  const approve = async (id: string) => {
+    const r = s.learning.rules.find((x) => x.id === id)!;
+    setBusy(id);
+    setMsg(null);
+    try {
+      const account = owner ?? (await connectOwner());
+      if (!owner) setOwner(account);
+      const signature = await signApproval(account, approvalMessage(r, s.guard.address));
+      await learn({ action: "approve", ruleId: id, signature });
+      setMsg("Approved with the owner's signature. The agent verifies it before using the rule.");
+      onChange();
+    } catch (e) {
+      setMsg(friendlyError(e));
+    }
+    setBusy(null);
+  };
+  const reject = async (id: string, action: "reject" | "revoke") => {
+    setBusy(id);
+    await learn({ action, ruleId: id }).catch(() => undefined);
+    setBusy(null);
+    onChange();
+  };
+
+  return (
+    <section className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <GraduationCap size={18} className="text-violet" /> Learned rules
+        </h2>
+        <span className="text-xs text-muted">
+          Review → candidate → owner signs → rule. {stats ? `${stats.approved} active · ${stats.allowedEvents} alerts skipped` : ""}
+        </span>
+      </div>
+      <p className="mt-1 text-xs text-muted">
+        Sentry gets quieter for your team and stays strict for attackers. Making it looser always needs the owner&apos;s signature; the tripwire and clipboard checks can never be allowed.
+      </p>
+      {stats && stats.invalidSignatures > 0 && (
+        <p className="mt-2 rounded-lg border border-danger/50 bg-danger/10 px-3 py-2 text-xs text-danger">
+          {stats.invalidSignatures} rule(s) marked approved without a valid owner signature were ignored. Someone may have edited the rules file.
+        </p>
+      )}
+      {rules.length === 0 ? (
+        <p className="mt-3 text-sm text-muted">No rules yet. Use &quot;That was me&quot; on an alert you expected.</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {rules.map((r) => (
+            <li
+              key={r.id}
+              className={`rounded-lg border px-3 py-2 text-sm ${r.status === "approved" && !r.verified ? "border-danger/60 bg-danger/10" : r.status === "approved" ? "border-safe/40 bg-safe/5" : "border-violet/40 bg-violet/5"}`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {r.status === "approved" && !r.verified ? (
+                  <ShieldAlert size={15} className="text-danger" />
+                ) : r.status === "approved" ? (
+                  <BookCheck size={15} className="text-safe" />
+                ) : (
+                  <GraduationCap size={15} className="text-violet" />
+                )}
+                <span className="min-w-0 break-all">{describeRule(r)}</span>
+                <span className="ml-auto flex gap-1">
+                  {r.status === "candidate" ? (
+                    <>
+                      <button
+                        disabled={!!busy || s.chain !== "bscTestnet"}
+                        onClick={() => approve(r.id)}
+                        className="rounded bg-safe/20 px-2 py-1 text-xs text-safe disabled:opacity-40"
+                        title={s.chain !== "bscTestnet" ? "Local chain: npm run owner -- approve-rule " + r.id : "Sign with the owner wallet"}
+                      >
+                        {busy === r.id ? "Sign in wallet…" : "Owner approves"}
+                      </button>
+                      <button disabled={!!busy} onClick={() => reject(r.id, "reject")} className="rounded bg-danger/20 px-2 py-1 text-xs text-danger disabled:opacity-40">
+                        Reject
+                      </button>
+                    </>
+                  ) : (
+                    <button disabled={!!busy} onClick={() => reject(r.id, "revoke")} className="rounded border border-line px-2 py-1 text-xs text-muted hover:text-text disabled:opacity-40">
+                      Revoke
+                    </button>
+                  )}
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-muted">
+                {r.status === "approved" && !r.verified
+                  ? "FORGED: signature is not from the owner. Ignored by the agent."
+                  : r.status === "approved"
+                    ? `Signed by owner ${short(s.guard.owner)} · ${r.signature?.slice(0, 14)}…`
+                    : `Candidate · ${r.rule}`}
+                {r.status === "candidate" && s.chain !== "bscTestnet" && <> · local chain: <code className="font-mono">npm run owner -- approve-rule {r.id}</code></>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {stats && <p className="mt-3 font-mono text-[11px] text-muted">rules hash in every health report: {stats.rulesHash.slice(0, 16)}…</p>}
+      {msg && <p className="mt-2 text-xs text-muted">{msg}</p>}
+      {isOwner === false && owner && <p className="mt-2 text-xs text-danger">Connected wallet is not the owner.</p>}
     </section>
   );
 }
@@ -348,8 +502,7 @@ function LaptopPanel({ s, onDone }: { s: Ready; onDone: () => void }) {
   );
 }
 
-function OwnerPanel({ s, onDone }: { s: Ready; onDone: () => void }) {
-  const [account, setAccount] = useState<`0x${string}` | null>(null);
+function OwnerPanel({ s, onDone, account, setAccount }: { s: Ready; onDone: () => void; account: `0x${string}` | null; setAccount: (a: `0x${string}`) => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const g = s.guard;

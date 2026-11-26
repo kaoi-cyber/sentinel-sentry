@@ -46,3 +46,9 @@ export function friendlyError(e: unknown): string {
   if (/insufficient funds/i.test(msg)) return "Your wallet needs a little test BNB for gas.";
   return (e as { shortMessage?: string }).shortMessage ?? msg.split("\n")[0];
 }
+
+/** The owner signs the exact approval text (no gas, no transaction). */
+export async function signApproval(account: Address, message: string): Promise<`0x${string}`> {
+  const wallet = createWalletClient({ account, chain: bscTestnet, transport: custom(provider()) });
+  return wallet.signMessage({ account, message });
+}

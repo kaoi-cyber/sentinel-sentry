@@ -1,9 +1,20 @@
 // Server-only: everything the dashboard shows, read from the agent's state file and the chain.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { formatEther, type Address } from "viem";
+import { formatEther, recoverMessageAddress, type Address, type Hex } from "viem";
 import { chainName, explorerAddress, explorerTx, GUARD_ABI, loadDeployment, publicClient } from "../chain/config";
 import type { Finding } from "../sentry/rules";
+import { approvalMessage, emptyStore, type LearningStore } from "../sentry/learning";
+
+function readLearning(): LearningStore {
+  const file = path.join(stateDir(), "learning.json");
+  if (!existsSync(file)) return emptyStore();
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as LearningStore;
+  } catch {
+    return emptyStore();
+  }
+}
 
 // A rehearsal on the local chain can point the server at its own settings file.
 let envLoaded = false;
@@ -26,6 +37,7 @@ type AgentState = {
   findings: Finding[];
   healthy: boolean;
   actions: { kind: string; healthy?: boolean; hash?: string; reason?: string; txHash: string | null; explorer: string | null; at: string }[];
+  learning?: { approved: number; rulesHash: string; invalidSignatures: number; allowedEvents: number };
   lastError: string | null;
 };
 
@@ -48,7 +60,16 @@ export async function getStatus() {
   const deployment = loadDeployment();
   const agent = readAgentState();
   const agentOnline = !!agent && Date.now() - new Date(agent.agent.lastTick).getTime() < 15_000;
-  if (!deployment) return { ready: false as const, chain: chainName(), agent, agentOnline };
+  const learning = readLearning();
+  // Check every "approved" rule's signature here too, so the page never shows a forged rule as signed.
+  if (deployment) {
+    for (const r of learning.rules) {
+      if (r.status !== "approved") continue;
+      const signer = await recoverMessageAddress({ message: approvalMessage(r, deployment.guard), signature: (r.signature ?? "0x") as Hex }).catch(() => null);
+      (r as typeof r & { verified?: boolean }).verified = !!signer && signer.toLowerCase() === deployment.owner.toLowerCase();
+    }
+  }
+  if (!deployment) return { ready: false as const, chain: chainName(), agent, agentOnline, learning };
 
   const pub = publicClient();
   const g = { address: deployment.guard, abi: GUARD_ABI } as const;
@@ -92,6 +113,7 @@ export async function getStatus() {
       chain: chainName(),
       agent,
       agentOnline,
+      learning,
       guard: {
         address: deployment.guard,
         explorer: explorerAddress(deployment.guard),
@@ -115,7 +137,7 @@ export async function getStatus() {
       activity,
     };
   } catch (e) {
-    return { ready: false as const, chain: chainName(), agent, agentOnline, error: e instanceof Error ? e.message.split("\n")[0] : String(e) };
+    return { ready: false as const, chain: chainName(), agent, agentOnline, learning, error: e instanceof Error ? e.message.split("\n")[0] : String(e) };
   }
 }
 

@@ -44,6 +44,17 @@ Detection is **fixed rules** (`src/lib/sentry/rules.ts`). The wording only expla
 | Unsigned program connects to the internet | `UNSIGNED_NETWORK` | high: freezes |
 | New browser extension | `NEW_BROWSER_EXTENSION` | medium: warns |
 
+### Generate → Verify → Learn: Sentry learns from reviews
+
+Real teams install real software, so a security agent that only ever freezes gets switched off. Sentry learns, with a human gate:
+
+1. **Review.** On an alert you expected, click **That was me: teach Sentry**. This creates a *candidate* allow rule for that exact item (one startup item path, program or extension). Candidates allow nothing.
+2. **Owner approves.** The owner signs the rule from the second device. This is a wallet signature, with no gas and no transaction.
+3. **Durable rule.** The agent checks the signature itself before using a rule, because the rules file lives on the laptop and malware could edit it. A forged "approved" rule is ignored and flagged in red.
+4. **On the record.** Every health report carries a hash of the approved rules, so the on-chain report shows which exceptions were active.
+
+Making Sentry **stricter** (reject, revoke, "Suspicious") never needs a signature. Making it **looser** always does. The tripwire and clipboard checks **can never be allowed**.
+
 ### Privacy
 
 Sentry **never** collects keystrokes, screenshots, browsing, messages or file contents. From the clipboard it only looks at wallet addresses. The employee sees everything the agent sees on the dashboard. Only a SHA-256 hash of each health report goes on-chain.
@@ -71,16 +82,31 @@ Optional: put an `ELEVENLABS_API_KEY` in `.env.local` for ElevenLabs voice alert
 3. Sentry speaks each alert. The guard **freezes** on-chain.
 4. Click **Pay 0.005 tBNB** again: **blocked on-chain**, visible on BscScan.
 5. Clean up with `npm run demo:cleanup`, click **Mark reviewed**, then **Unfreeze guard** from the owner wallet.
+6. *(Learning loop, optional)* Run `npm run demo:attack -- --step persistence`, click **That was me: teach Sentry**, then **Owner approves** and sign. The alert clears and a healthy report goes on-chain. The same item no longer freezes the guard.
 
 ### Tests
 
 ```bash
-npm run check:rules                                                # detection rules
-npx ganache@7.9.2 --port 8547 --chain.chainId 1337 --wallet.deterministic   # other terminal
-npm run check:contract                                             # 22 contract checks
+npm run check:rules            # 37 checks: detection rules + learning loop
+# start the local chain in another terminal:
+npx ganache@7.9.2 --port 8547 --chain.chainId 1337 --wallet.deterministic
+npm run check:contract         # 22 example-based contract checks
+npm run check:properties       # property-based: hundreds of random actions, 9 rules that must always hold
+npm run check:mutants          # plants 4 deliberate bugs; the property tests must catch every one
 ```
 
-To rehearse the whole flow on the local chain, prefix the commands with `SENTRY_CHAIN=local` (and use `npm run owner -- unfreeze | approve <id>` instead of the browser wallet).
+**Property-based tests** fire random sequences of payments, reports, freezes, approvals and time jumps, from random callers. After every step they check that:
+- no money leaves while frozen;
+- every outflow is a recorded payment;
+- direct payments stay within limits and need a fresh healthy report;
+- held requests are paid at most once, and only by the owner;
+- only the owner can unfreeze.
+
+A failing run prints its seed so it can be replayed exactly (`npm run check:properties -- 500 <seed>`).
+
+**Mutation testing** checks the tests themselves. It deploys versions of the contract with a planted bug (the freeze ignored, a limit ignored, anyone can unfreeze) and confirms the property tests catch each one. Current score: 4/4.
+
+To rehearse the whole flow on the local chain, prefix the commands with `SENTRY_CHAIN=local`. Use `npm run owner -- unfreeze | approve <id> | approve-rule <rule-id>` instead of the browser wallet.
 
 ## Honest limits (and the roadmap)
 

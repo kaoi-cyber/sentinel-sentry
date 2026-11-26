@@ -16,7 +16,9 @@
     "agent": "tsx scripts/agent.ts",
     "demo:attack": "tsx scripts/demo-attack.ts",
     "demo:cleanup": "tsx scripts/demo-attack.ts --cleanup",
-    "owner": "tsx scripts/owner.ts"
+    "owner": "tsx scripts/owner.ts",
+    "check:properties": "tsx scripts/check-properties.ts",
+    "check:mutants": "tsx scripts/check-mutants.ts"
   },
   "dependencies": {
     "lucide-react": "^1.57.0",

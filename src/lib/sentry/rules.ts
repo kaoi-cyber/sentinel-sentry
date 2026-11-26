@@ -20,6 +20,8 @@ export type Finding = {
   evidence: Record<string, string>;
   at: string;
   resolved?: boolean;
+  /** Set when an owner-approved allow rule cleared this finding. */
+  allowedBy?: string;
 };
 
 /** high and critical findings make the device unhealthy and freeze the guard; medium only warns. */
@@ -151,12 +153,15 @@ export function isHealthy(findings: Finding[]): boolean {
 }
 
 export type HealthReport = {
-  schema: "sentry-health-1.0";
+  schema: "sentry-health-1.1";
   generated_at: string;
   device: { hostname: string; platform: string };
   healthy: boolean;
   checks: Record<CheckId, "ok" | "alert" | "off">;
   open_findings: { rule: RuleId; severity: Severity; at: string; evidence: Record<string, string> }[];
+  /** SHA-256 of the owner-approved allow rules in force when this report was made. */
+  learned_rules_hash: string;
+  learned_rules_count: number;
 };
 
 export function buildReport(args: {
@@ -164,20 +169,33 @@ export function buildReport(args: {
   platform: string;
   checks: Record<CheckId, "ok" | "alert" | "off">;
   findings: Finding[];
+  learnedRulesHash?: string;
+  learnedRulesCount?: number;
   now?: Date;
 }): HealthReport {
   const open = args.findings.filter((f) => !f.resolved);
   return {
-    schema: "sentry-health-1.0",
+    schema: "sentry-health-1.1",
     generated_at: (args.now ?? new Date()).toISOString(),
     device: { hostname: args.hostname, platform: args.platform },
     healthy: isHealthy(open),
     checks: args.checks,
     open_findings: open.map((f) => ({ rule: f.rule, severity: f.severity, at: f.at, evidence: f.evidence })),
+    learned_rules_hash: args.learnedRulesHash ?? "none",
+    learned_rules_count: args.learnedRulesCount ?? 0,
   };
 }
 
 /** SHA-256 of the report JSON → bytes32 recorded on-chain. */
 export function reportHash(report: HealthReport): `0x${string}` {
   return `0x${createHash("sha256").update(JSON.stringify(report)).digest("hex")}`;
+}
+
+/** SHA-256 over the approved rules (sorted, only the fields that change behaviour). */
+export function learnedRulesHash(rules: { id: string; rule: string; key: string; value: string; status: string }[]): string {
+  const approved = rules
+    .filter((r) => r.status === "approved")
+    .map((r) => ({ id: r.id, rule: r.rule, key: r.key, value: r.value }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return createHash("sha256").update(JSON.stringify(approved)).digest("hex");
 }

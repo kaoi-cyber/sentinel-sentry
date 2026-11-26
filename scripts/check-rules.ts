@@ -1,5 +1,6 @@
 // Sanity checks for the detection rules. Run: npm run check:rules (all must PASS)
-import { buildReport, checkClipboard, isHealthy, looksAlike, makeFinding, newItems, reportHash, tripwireFired } from "../src/lib/sentry/rules";
+import { allowedBy, approvalMessage, candidateFor, type LearnedRule } from "../src/lib/sentry/learning";
+import { buildReport, checkClipboard, isHealthy, learnedRulesHash, looksAlike, makeFinding, newItems, reportHash, tripwireFired } from "../src/lib/sentry/rules";
 
 let failures = 0;
 function check(name: string, ok: boolean) {
@@ -48,6 +49,30 @@ check("report hash is stable for the same report", reportHash(a) === reportHash(
 check("report hash changes when findings change", reportHash(a) !== reportHash(c));
 check("report hash is bytes32", /^0x[0-9a-f]{64}$/.test(reportHash(a)));
 check("report with high finding is unhealthy", c.healthy === false && c.open_findings.length === 1);
+
+// ---- learning loop
+const startup = makeFinding("NEW_STARTUP_ITEM", { path: "/Users/me/Library/LaunchAgents/com.docker.helper.plist" });
+const trip = makeFinding("TRIPWIRE_USED", { wallet: "0xabc" });
+const swap = makeFinding("CLIPBOARD_SWAP", { copied: real, now_in_clipboard: lookalike });
+const fast = makeFinding("CLIPBOARD_FAST_REPLACE", { copied: real, now_in_clipboard: other });
+check("startup item can become a candidate rule", candidateFor(startup)?.key === "path");
+check("tripwire can NEVER be learned", candidateFor(trip) === null);
+check("clipboard swap can NEVER be learned", candidateFor(swap) === null && candidateFor(fast) === null);
+
+const rule = (status: LearnedRule["status"], value = startup.evidence.path): LearnedRule => ({
+  id: "r1", rule: "NEW_STARTUP_ITEM", key: "path", value, status, fromFinding: startup.id, createdAt: now.toISOString(),
+});
+check("candidate rule allows nothing", allowedBy([rule("candidate")], "NEW_STARTUP_ITEM", startup.evidence) === null);
+check("rejected rule allows nothing", allowedBy([rule("rejected")], "NEW_STARTUP_ITEM", startup.evidence) === null);
+check("approved rule allows the exact item", allowedBy([rule("approved")], "NEW_STARTUP_ITEM", startup.evidence)?.id === "r1");
+check("approved rule does not allow a different item", allowedBy([rule("approved")], "NEW_STARTUP_ITEM", { path: "/evil.plist" }) === null);
+const forged = { ...rule("approved"), rule: "TRIPWIRE_USED" as const, key: "wallet", value: "0xabc" };
+check("even a forged 'approved' tripwire rule allows nothing", allowedBy([forged], "TRIPWIRE_USED", trip.evidence) === null);
+check("approval message names the guard", approvalMessage(rule("candidate"), "0xABCD").includes("Guard: 0xabcd"));
+check("rules hash ignores candidates", learnedRulesHash([rule("candidate")]) === learnedRulesHash([]));
+check("rules hash changes when a rule is approved", learnedRulesHash([rule("approved")]) !== learnedRulesHash([]));
+const withRules = buildReport({ ...base, findings: [], now, learnedRulesHash: learnedRulesHash([rule("approved")]), learnedRulesCount: 1 });
+check("report carries the rules hash", withRules.learned_rules_count === 1 && reportHash(withRules) !== reportHash(a));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll rule checks PASS");
 process.exit(failures ? 1 : 0);

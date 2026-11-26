@@ -10,6 +10,7 @@ export const ENV_FILE = process.env.SENTRY_ENV_FILE || path.join(ROOT, ".env.loc
 export const STATE_DIR = process.env.SENTRY_STATE_DIR || path.join(ROOT, ".sentry");
 export const STATE_FILE = path.join(STATE_DIR, "state.json");
 export const RESOLVE_FILE = path.join(STATE_DIR, "resolve.json");
+export const LEARN_FILE = path.join(STATE_DIR, "learning.json");
 
 /** Where the bait "hot wallet backup" is planted. It holds the tripwire wallet's testnet key. */
 export const BAIT_FILE = process.env.SENTRY_BAIT_FILE || path.join(os.homedir(), ".sentry-demo", "hot-wallet-backup.env");
