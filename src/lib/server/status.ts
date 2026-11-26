@@ -38,6 +38,7 @@ type AgentState = {
   healthy: boolean;
   actions: { kind: string; healthy?: boolean; hash?: string; reason?: string; txHash: string | null; explorer: string | null; at: string }[];
   learning?: { approved: number; rulesHash: string; invalidSignatures: number; allowedEvents: number };
+  phone?: { enabled: boolean; sent: number; lastError: string | null };
   lastError: string | null;
 };
 

@@ -75,11 +75,22 @@ npm run setup -- --owner 0xYOUR_WALLET_ADDRESS   # creates 3 throwaway testnet w
 
 Optional: put an `ELEVENLABS_API_KEY` in `.env.local` for ElevenLabs voice alerts. The browser voice is used otherwise.
 
+### Phone alerts (Telegram)
+
+The laptop may be the compromised device, so alerts also go to your phone:
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token it gives you.
+2. Add `TELEGRAM_BOT_TOKEN=...` to `.env.local`. Never paste the token into a chat.
+3. Open your new bot in Telegram and send it "hi".
+4. Run `npm run telegram:setup`. It saves your chat id and sends a test alert. Then restart `npm run agent`.
+
+Each alert arrives on your phone, followed by "Treasury guard FROZEN N s after detection" with the BscScan link, and "Laptop healthy again" after a review.
+
 ### Demo (3 minutes)
 
 1. Turn **Voice alerts on**. The laptop is *Healthy* and the guard is *Open*. Click **Pay 0.005 tBNB**: it's sent. Click **Pay 0.02 tBNB**: it's held for the second device.
 2. Run the harmless attack: `npm run demo:attack`. It writes a disabled startup item, swaps a copied address for a look-alike, then uses the bait key to move 0.0005 test BNB.
-3. Sentry speaks each alert. The guard **freezes** on-chain.
+3. Sentry speaks each alert, sends it to your phone, and **freezes** the guard on-chain. Each alert shows how fast it happened ("Spotted 2.0 s after the change · Guard frozen on-chain 1.8 s after detection").
 4. Click **Pay 0.005 tBNB** again: **blocked on-chain**, visible on BscScan.
 5. Clean up with `npm run demo:cleanup`, click **Mark reviewed**, then **Unfreeze guard** from the owner wallet.
 6. *(Learning loop, optional)* Run `npm run demo:attack -- --step persistence`, click **That was me: teach Sentry**, then **Owner approves** and sign. The alert clears and a healthy report goes on-chain. The same item no longer freezes the guard.

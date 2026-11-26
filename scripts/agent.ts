@@ -6,12 +6,13 @@
 //   high/crit. → freezes SentryGuard and posts an unhealthy report, straight away
 // The dashboard reads .sentry/state.json, which this agent keeps up to date.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { recoverMessageAddress, type Address, type Hex } from "viem";
 import { chainName, explorerTx, GUARD_ABI, loadDeployment, publicClient, walletFor } from "../src/lib/chain/config";
+import { alertMessage, frozenMessage, healthyMessage, sendTelegram, telegramConfigured } from "../src/lib/sentry/telegram";
 import { allowedBy, approvalMessage, type LearnedRule, type LearningStore } from "../src/lib/sentry/learning";
 import {
   buildReport,
@@ -65,6 +66,7 @@ const state = {
   findings: [] as Finding[],
   healthy: true,
   actions: [] as ChainAction[],
+  phone: { enabled: telegramConfigured(), sent: 0, lastError: null as string | null },
   learning: { approved: 0, rulesHash: learnedRulesHash([]), invalidSignatures: 0, allowedEvents: 0 },
   lastError: null as string | null,
 };
@@ -129,14 +131,41 @@ function sendReport() {
   });
 }
 
-function freezeGuard(reason: string) {
+function freezeGuard(f: Finding) {
+  const reason = RULES[f.rule].title;
   return enqueue(async () => {
     const frozen = (await pub.readContract({ address: GUARD, abi: GUARD_ABI, functionName: "frozen" })) as boolean;
-    if (frozen) return;
+    if (frozen) {
+      f.alreadyFrozen = true;
+      save();
+      return;
+    }
     const txHash = await reporter.writeContract({ address: GUARD, abi: GUARD_ABI, functionName: "freeze", args: [reason] });
     await pub.waitForTransactionReceipt({ hash: txHash });
-    state.actions.unshift({ kind: "freeze", reason, txHash, explorer: explorerTx(txHash), at: new Date().toISOString() });
-    log(`FROZE the guard: ${reason}`);
+    const now = new Date();
+    f.frozenAt = now.toISOString();
+    f.freezeTx = txHash;
+    f.freezeExplorer = explorerTx(txHash);
+    state.actions.unshift({ kind: "freeze", reason, txHash, explorer: f.freezeExplorer, at: f.frozenAt });
+    const secs = (now.getTime() - new Date(f.at).getTime()) / 1000;
+    log(`FROZE the guard ${secs.toFixed(1)}s after detection: ${reason}`);
+    save();
+    phone(frozenMessage(f, secs, f.freezeExplorer));
+  });
+}
+
+// Phone alerts go out in order, without slowing down detection or freezing.
+let phoneQueue: Promise<unknown> = Promise.resolve();
+function phone(html: string, f?: Finding) {
+  if (!state.phone.enabled) {
+    if (f) f.phone = "off";
+    return;
+  }
+  phoneQueue = phoneQueue.then(async () => {
+    const r = await sendTelegram(html);
+    if (r.ok) state.phone.sent++;
+    else state.phone.lastError = r.error ?? "unknown error";
+    if (f) f.phone = r.ok ? "sent" : "failed";
     save();
   });
 }
@@ -201,7 +230,7 @@ function applyLearnedRules() {
   else if (!cleared) sendReport(); // new rules hash → new report on-chain
 }
 
-function raise(rule: RuleId, evidence: Record<string, string>) {
+function raise(rule: RuleId, evidence: Record<string, string>, occurredAt?: string) {
   const allow = allowedBy(approvedRules, rule, evidence);
   if (allow) {
     state.learning.allowedEvents++;
@@ -209,15 +238,26 @@ function raise(rule: RuleId, evidence: Record<string, string>) {
     return;
   }
   const f = makeFinding(rule, evidence);
+  if (occurredAt) f.occurredAt = occurredAt;
   state.findings.unshift(f);
   state.findings = state.findings.slice(0, 50);
   log(`[${f.severity.toUpperCase()}] ${f.title}`, evidence);
+  phone(alertMessage(f, os.hostname()), f);
   if (FREEZES[f.severity]) {
     state.checks[f.check].status = "alert";
-    freezeGuard(RULES[rule].title);
+    freezeGuard(f);
     sendReport();
   }
   save();
+}
+
+/** File creation time, so the dashboard can show how fast a change was spotted. */
+function createdAt(p: string): string | undefined {
+  try {
+    return statSync(p).birthtime.toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 // ------------------------------------------------------------------ collectors
@@ -237,7 +277,7 @@ let startupBase = new Set<string>();
 
 function checkPersistence() {
   const now = startupNow();
-  for (const p of newItems(startupBase, now)) raise("NEW_STARTUP_ITEM", { path: p });
+  for (const p of newItems(startupBase, now)) raise("NEW_STARTUP_ITEM", { path: p }, createdAt(p));
   // Track the current set, so an item that is removed and added back is checked again.
   startupBase = new Set(now);
   setCheck("persistence", "ok", `${now.length} startup items, none new`);
@@ -259,7 +299,7 @@ let extensionBase = new Set<string>();
 function checkExtensions() {
   const now = extensionsNow();
   for (const p of newItems(extensionBase, now)) {
-    raise("NEW_BROWSER_EXTENSION", { id: path.basename(p), browser: p.split("/Application Support/")[1]?.split("/")[0] ?? "browser" });
+    raise("NEW_BROWSER_EXTENSION", { id: path.basename(p), browser: p.split("/Application Support/")[1]?.split("/")[0] ?? "browser" }, createdAt(p));
   }
   extensionBase = new Set(now);
   setCheck("extensions", "ok", `${now.length} extensions known, none new`);
@@ -364,6 +404,7 @@ async function checkResolve() {
   log("Findings marked as reviewed. New baseline taken. Sending a healthy report.");
   save();
   sendReport();
+  phone(healthyMessage(os.hostname()));
 }
 
 // ------------------------------------------------------------------ main loop
@@ -372,6 +413,7 @@ async function main() {
   log(`Sentinel Sentry agent · chain ${chainName()} · guard ${GUARD}`);
   log("Watching: tripwire wallet, startup items, clipboard addresses, unsigned programs online, browser extensions.");
   log("Not watching: keystrokes, screen, file contents, browsing. Only addresses are read from the clipboard.");
+  log(state.phone.enabled ? "Phone alerts: ON (Telegram)." : "Phone alerts: off — see `npm run telegram:setup`.");
   await refreshLearnedRules();
   await baseline();
   await Promise.all([checkTripwire(), checkNetwork()]);

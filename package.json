@@ -18,7 +18,8 @@
     "demo:cleanup": "tsx scripts/demo-attack.ts --cleanup",
     "owner": "tsx scripts/owner.ts",
     "check:properties": "tsx scripts/check-properties.ts",
-    "check:mutants": "tsx scripts/check-mutants.ts"
+    "check:mutants": "tsx scripts/check-mutants.ts",
+    "telegram:setup": "tsx scripts/telegram-setup.ts"
   },
   "dependencies": {
     "lucide-react": "^1.57.0",

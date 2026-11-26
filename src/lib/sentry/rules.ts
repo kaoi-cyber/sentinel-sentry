@@ -22,6 +22,16 @@ export type Finding = {
   resolved?: boolean;
   /** Set when an owner-approved allow rule cleared this finding. */
   allowedBy?: string;
+  /** When the suspicious change itself happened, if the laptop records it (e.g. file creation time). */
+  occurredAt?: string;
+  /** When the freeze transaction was confirmed on-chain because of this finding. */
+  frozenAt?: string;
+  freezeTx?: string;
+  freezeExplorer?: string | null;
+  /** True when the guard was already frozen by an earlier finding. */
+  alreadyFrozen?: boolean;
+  /** Whether the phone alert went out. */
+  phone?: "sent" | "failed" | "off";
 };
 
 /** high and critical findings make the device unhealthy and freeze the guard; medium only warns. */

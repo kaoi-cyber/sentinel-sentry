@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   BookCheck,
+  Timer,
   GraduationCap,
   CheckCircle2,
   ClipboardCheck,
@@ -108,13 +110,14 @@ export function Dashboard() {
               if (next) speak("Voice alerts are on. Sentinel Sentry is watching this laptop.");
               else if ("speechSynthesis" in window) speechSynthesis.cancel();
             }}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${voiceOn ? "border-blue bg-blue/15 text-text" : "border-line text-muted hover:text-text"}`}
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${voiceOn ? "border-bnb bg-bnb/15 text-text" : "border-line text-muted hover:text-text"}`}
           >
             {voiceOn ? <Volume2 size={15} /> : <VolumeX size={15} />} Voice alerts {voiceOn ? "on" : "off"}
           </button>
         </div>
       }
     >
+      <HowItWorks s={status} />
       <StatusBand s={status} />
       <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-6">
@@ -138,7 +141,7 @@ function Shell({ children, right }: { children: React.ReactNode; right?: React.R
     <div className="mx-auto max-w-7xl px-5 py-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-blue to-violet">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-bnb text-ink">
             <ShieldCheck size={22} />
           </div>
           <div>
@@ -159,6 +162,92 @@ function AgentBadge({ online }: { online: boolean }) {
       <span className={`h-2 w-2 rounded-full ${online ? "pulse-dot bg-safe" : "bg-danger"}`} />
       {online ? "Agent watching" : "Agent offline"}
     </span>
+  );
+}
+
+/** Three steps, each with its live state, so the whole idea reads in five seconds. */
+function HowItWorks({ s }: { s: Ready }) {
+  const healthy = s.agent?.healthy ?? false;
+  const phoneOn = s.agent?.phone?.enabled ?? false;
+  const steps = [
+    {
+      icon: Laptop,
+      title: "1 · Agent watches the laptop",
+      text: "Tripwire wallet, startup items, clipboard, unsigned programs",
+      state: !s.agentOnline ? "Agent offline" : healthy ? "Healthy" : "Warning signs",
+      tone: !s.agentOnline || !healthy ? "text-danger" : "text-safe",
+    },
+    {
+      icon: Lock,
+      title: "2 · Guard contract decides",
+      text: "On BNB Chain: no fresh healthy report → no money moves",
+      state: s.guard.frozen ? "Frozen" : "Open",
+      tone: s.guard.frozen ? "text-danger" : "text-safe",
+    },
+    {
+      icon: Smartphone,
+      title: "3 · Your phone has the last word",
+      text: "Gets the alerts, approves big payments, unfreezes",
+      state: phoneOn ? `Phone alerts on${s.agent?.phone?.sent ? ` · ${s.agent.phone.sent} sent` : ""}` : "Phone alerts off",
+      tone: phoneOn ? "text-safe" : "text-muted",
+    },
+  ];
+  return (
+    <section className="mb-4 grid items-stretch gap-2 md:grid-cols-[1fr_auto_1fr_auto_1fr]">
+      {steps.map((st, i) => (
+        <div key={st.title} className="contents">
+          <div className="flex items-start gap-3 rounded-xl border border-line bg-surface/70 px-4 py-3">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-bnb/15 text-bnb">
+              <st.icon size={16} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold">{st.title}</div>
+              <div className="text-xs text-muted">{st.text}</div>
+              <div className={`mt-1 text-xs font-semibold ${st.tone}`}>{st.state}</div>
+            </div>
+          </div>
+          {i < steps.length - 1 && (
+            <div className="hidden items-center justify-center text-bnb md:flex">
+              <ArrowRight size={18} />
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** "Spotted 1.2 s after the change · frozen on-chain 2.4 s after detection · sent to phone" */
+function Timing({ f }: { f: Finding }) {
+  const sec = (a: string, b: string) => ((new Date(b).getTime() - new Date(a).getTime()) / 1000).toFixed(1);
+  const items: React.ReactNode[] = [];
+  if (f.occurredAt) items.push(<span key="o">Spotted <b className="text-text">{sec(f.occurredAt, f.at)} s</b> after the change</span>);
+  if (f.frozenAt)
+    items.push(
+      <span key="f">
+        Guard frozen on-chain <b className="text-text">{sec(f.at, f.frozenAt)} s</b> after detection
+        {f.freezeExplorer && (
+          <a href={f.freezeExplorer} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center text-bnb hover:underline">
+            <ExternalLink size={11} />
+          </a>
+        )}
+      </span>,
+    );
+  else if (f.alreadyFrozen) items.push(<span key="a">Guard was already frozen</span>);
+  else if (f.severity !== "medium" && !f.resolved) items.push(<span key="p">Freezing the guard…</span>);
+  if (f.phone === "sent") items.push(<span key="ph" className="text-safe">Sent to phone</span>);
+  if (f.phone === "failed") items.push(<span key="ph" className="text-danger">Phone alert failed</span>);
+  if (!items.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-bnb/10 px-2.5 py-1.5 text-xs text-muted">
+      <Timer size={13} className="text-bnb" />
+      {items.map((it, i) => (
+        <span key={i} className="flex items-center gap-3">
+          {i > 0 && <span className="text-line">|</span>}
+          {it}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -189,7 +278,7 @@ function StatusBand({ s }: { s: Ready }) {
           <div className="flex items-center gap-2 text-sm text-muted">
             <Wallet size={16} /> Treasury guard ·{" "}
             {g.explorer ? (
-              <a href={g.explorer} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-blue hover:underline">
+              <a href={g.explorer} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-bnb hover:underline">
                 {short(g.address)} <ExternalLink size={12} />
               </a>
             ) : (
@@ -223,7 +312,7 @@ function Alerts({ findings, learning, onChange }: { findings: Finding[]; learnin
     <section className="card p-5">
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-2 font-semibold">
-          <AlertTriangle size={18} className="text-gold" /> Alerts
+          <AlertTriangle size={18} className="text-bnb" /> Alerts
           {open.length > 0 && <span className="rounded-full bg-danger/20 px-2 py-0.5 text-xs text-danger">{open.length} open</span>}
         </h2>
         {open.length > 0 && (
@@ -234,7 +323,7 @@ function Alerts({ findings, learning, onChange }: { findings: Finding[]; learnin
               await fetch("/api/resolve", { method: "POST" });
               setTimeout(() => setBusy(false), 2500);
             }}
-            className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:border-blue hover:text-text disabled:opacity-50"
+            className="rounded-lg border border-line px-3 py-1.5 text-sm text-muted hover:border-bnb hover:text-text disabled:opacity-50"
             title="A person has checked the laptop. The agent takes a fresh baseline and reports healthy. The guard stays frozen until the second device unfreezes it."
           >
             {busy ? "Re-checking…" : "Mark reviewed"}
@@ -255,6 +344,7 @@ function Alerts({ findings, learning, onChange }: { findings: Finding[]; learnin
                 <span className="ml-auto text-xs text-muted">{f.allowedBy ? "cleared by approved rule · " : f.resolved ? "reviewed · " : ""}{timeAgo(f.at)}</span>
               </div>
               <p className="mt-2 text-sm text-muted">{f.explanation}</p>
+              <Timing f={f} />
               <div className="mt-2 flex flex-wrap gap-2">
                 <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[11px] text-muted">{f.rule}</span>
                 {Object.entries(f.evidence).map(([k, v]) => (
@@ -292,7 +382,7 @@ function Teach({ f, learning, onChange }: { f: Finding; learning: LearningStore;
     <div className="mt-3 border-t border-line/70 pt-3">
       {c ? (
         <div className="flex flex-wrap gap-2">
-          <button disabled={!!pending} onClick={() => act("teach")} className="rounded-lg border border-violet/60 px-2.5 py-1 text-xs hover:bg-violet/10 disabled:opacity-50">
+          <button disabled={!!pending} onClick={() => act("teach")} className="rounded-lg border border-bnb-2/60 px-2.5 py-1 text-xs hover:bg-bnb-2/10 disabled:opacity-50">
             {pending ? "Waiting for owner's signature" : "That was me: teach Sentry"}
           </button>
           <button onClick={() => act("suspicious")} className="rounded-lg border border-danger/50 px-2.5 py-1 text-xs text-danger hover:bg-danger/10">
@@ -341,7 +431,7 @@ function LearnedRules({ s, owner, setOwner, onChange }: { s: Ready; owner: `0x${
     <section className="card p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold">
-          <GraduationCap size={18} className="text-violet" /> Learned rules
+          <GraduationCap size={18} className="text-bnb-2" /> Learned rules
         </h2>
         <span className="text-xs text-muted">
           Review → candidate → owner signs → rule. {stats ? `${stats.approved} active · ${stats.allowedEvents} alerts skipped` : ""}
@@ -362,7 +452,7 @@ function LearnedRules({ s, owner, setOwner, onChange }: { s: Ready; owner: `0x${
           {rules.map((r) => (
             <li
               key={r.id}
-              className={`rounded-lg border px-3 py-2 text-sm ${r.status === "approved" && !r.verified ? "border-danger/60 bg-danger/10" : r.status === "approved" ? "border-safe/40 bg-safe/5" : "border-violet/40 bg-violet/5"}`}
+              className={`rounded-lg border px-3 py-2 text-sm ${r.status === "approved" && !r.verified ? "border-danger/60 bg-danger/10" : r.status === "approved" ? "border-safe/40 bg-safe/5" : "border-bnb-2/40 bg-bnb-2/5"}`}
             >
               <div className="flex flex-wrap items-center gap-2">
                 {r.status === "approved" && !r.verified ? (
@@ -370,7 +460,7 @@ function LearnedRules({ s, owner, setOwner, onChange }: { s: Ready; owner: `0x${
                 ) : r.status === "approved" ? (
                   <BookCheck size={15} className="text-safe" />
                 ) : (
-                  <GraduationCap size={15} className="text-violet" />
+                  <GraduationCap size={15} className="text-bnb-2" />
                 )}
                 <span className="min-w-0 break-all">{describeRule(r)}</span>
                 <span className="ml-auto flex gap-1">
@@ -424,7 +514,7 @@ function Checks({ s }: { s: Ready }) {
   return (
     <section className="card p-5">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Radio size={18} className="text-blue" /> What the agent is watching
+        <Radio size={18} className="text-bnb" /> What the agent is watching
       </h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {Object.entries(checks).map(([id, c]) => {
@@ -463,17 +553,17 @@ function LaptopPanel({ s, onDone }: { s: Ready; onDone: () => void }) {
   return (
     <section className="card p-5">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Laptop size={18} className="text-blue" /> Laptop requests a withdrawal
+        <Laptop size={18} className="text-bnb" /> Laptop requests a withdrawal
       </h2>
       <p className="mt-1 text-xs text-muted">
         Sent from the laptop&apos;s ops wallet {short(s.guard.operator)}. The contract decides, not this page. (Demo payments go to the owner&apos;s own wallet.)
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <button onClick={() => request("0.005")} disabled={!!busy} className="rounded-lg bg-blue px-3 py-2 text-sm font-medium hover:bg-blue/85 disabled:opacity-50">
+        <button onClick={() => request("0.005")} disabled={!!busy} className="rounded-lg bg-bnb px-3 py-2 text-sm font-semibold text-ink hover:bg-bnb-2 disabled:opacity-50">
           {busy === "0.005" ? "Sending…" : "Pay 0.005 tBNB"}
           <span className="block text-[11px] font-normal opacity-80">within limits</span>
         </button>
-        <button onClick={() => request("0.02")} disabled={!!busy} className="rounded-lg border border-blue/60 px-3 py-2 text-sm font-medium hover:bg-blue/10 disabled:opacity-50">
+        <button onClick={() => request("0.02")} disabled={!!busy} className="rounded-lg border border-bnb/60 px-3 py-2 text-sm font-medium hover:bg-bnb/10 disabled:opacity-50">
           {busy === "0.02" ? "Sending…" : "Pay 0.02 tBNB"}
           <span className="block text-[11px] font-normal text-muted">above per-payment limit</span>
         </button>
@@ -489,7 +579,7 @@ function LaptopPanel({ s, onDone }: { s: Ready; onDone: () => void }) {
                 {r.amount} tBNB
                 {r.reason && <span className="block text-xs text-muted">{r.reason}</span>}
                 {r.explorer && (
-                  <a href={r.explorer} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-blue hover:underline">
+                  <a href={r.explorer} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 text-xs text-bnb hover:underline">
                     View transaction <ExternalLink size={11} />
                   </a>
                 )}
@@ -525,7 +615,7 @@ function OwnerPanel({ s, onDone, account, setAccount }: { s: Ready; onDone: () =
   return (
     <section className="card p-5">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Smartphone size={18} className="text-violet" /> Second device (owner)
+        <Smartphone size={18} className="text-bnb-2" /> Second device (owner)
       </h2>
       <p className="mt-1 text-xs text-muted">
         Only the owner wallet {short(g.owner)} can approve held payments or unfreeze. A hacked laptop can&apos;t.
@@ -542,7 +632,7 @@ function OwnerPanel({ s, onDone, account, setAccount }: { s: Ready; onDone: () =
               setMsg(friendlyError(e));
             }
           }}
-          className="mt-3 w-full rounded-lg bg-violet px-3 py-2 text-sm font-medium hover:bg-violet/85"
+          className="mt-3 w-full rounded-lg bg-bnb px-3 py-2 text-sm font-semibold text-ink hover:bg-bnb-2"
         >
           Connect owner wallet
         </button>
@@ -592,11 +682,11 @@ function OwnerPanel({ s, onDone, account, setAccount }: { s: Ready; onDone: () =
 }
 
 function Activity({ s }: { s: Ready }) {
-  const tone = { good: "bg-safe", warn: "bg-warn", bad: "bg-danger", info: "bg-blue" } as const;
+  const tone = { good: "bg-safe", warn: "bg-warn", bad: "bg-danger", info: "bg-bnb" } as const;
   return (
     <section className="card p-5">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Unplug size={18} className="text-gold" /> On-chain record
+        <Unplug size={18} className="text-bnb" /> On-chain record
       </h2>
       <p className="mt-1 text-xs text-muted">Every report, freeze, payment and refusal is an event on the guard contract.</p>
       <ul className="mt-3 max-h-80 space-y-2 overflow-auto pr-1">
@@ -607,7 +697,7 @@ function Activity({ s }: { s: Ready }) {
             <span className="min-w-0">
               <span className="break-words">{a.text}</span>
               {a.explorer && (
-                <a href={a.explorer} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center text-blue hover:underline">
+                <a href={a.explorer} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center text-bnb hover:underline">
                   <ExternalLink size={11} />
                 </a>
               )}
